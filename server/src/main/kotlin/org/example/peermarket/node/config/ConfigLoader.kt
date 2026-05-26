@@ -1,0 +1,71 @@
+package org.example.peermarket.node.config
+
+import java.nio.file.Path
+
+object ConfigLoader {
+
+    private val codeDefaults: Map<String, String> = mapOf(
+        "CONTROL_PORT"               to "7901",
+        "WEAK_FAIL_MS"               to "4000",
+        "STRONG_FAIL_MS"             to "10000",
+        "SHARD_REPLICAS"             to "3",
+        "SHARD_COUNT"                to "64",
+        "MDNS_ENABLED"               to "true",
+        "MDNS_TIMEOUT_MS"            to "1500",
+        "LATENCY_SIMULATE_ENABLED"   to "true",
+        "LATENCY_BASE_MS_MIN"        to "20",
+        "LATENCY_BASE_MS_MAX"        to "80",
+        "LATENCY_JITTER_MS"          to "20",
+        "LATENCY_LINK_SOFT_MS"       to "250",
+        "LATENCY_LINK_HARD_MS"       to "750",
+    )
+
+    fun load(envFile: Path? = null, processEnv: Map<String, String> = emptyMap()): NodeConfig {
+        val fileMap = envFile?.let { EnvFile.parseFile(it) } ?: emptyMap()
+        val merged = codeDefaults + fileMap + relevant(processEnv)
+        return fromMap(merged)
+    }
+
+    fun fromMap(map: Map<String, String>): NodeConfig {
+        fun req(k: String): String = map[k] ?: error("missing required config key: $k")
+        fun opt(k: String): String? = map[k]?.takeIf { it.isNotBlank() }
+        fun optInt(k: String): Int? = opt(k)?.toInt()
+        fun bool(k: String): Boolean = req(k).equals("true", ignoreCase = true)
+
+        return NodeConfig(
+            nodeId         = opt("NODE_ID"),
+            listenPort     = req("LISTEN_PORT").toInt(),
+            controlPort    = req("CONTROL_PORT").toInt(),
+            bootstrap      = NodeConfig.Bootstrap(
+                host = req("BOOTSTRAP_HOST"),
+                port = req("BOOTSTRAP_PORT").toInt(),
+            ),
+            weakFailMs     = req("WEAK_FAIL_MS").toLong(),
+            strongFailMs   = req("STRONG_FAIL_MS").toLong(),
+            shardReplicas  = req("SHARD_REPLICAS").toInt(),
+            shardCount     = req("SHARD_COUNT").toInt(),
+            maxNeighbors   = optInt("MAX_NEIGHBORS"),
+            mdns           = NodeConfig.Mdns(
+                enabled    = bool("MDNS_ENABLED"),
+                timeoutMs  = req("MDNS_TIMEOUT_MS").toLong(),
+            ),
+            latency        = NodeConfig.Latency(
+                simulateEnabled = bool("LATENCY_SIMULATE_ENABLED"),
+                baseMsMin       = req("LATENCY_BASE_MS_MIN").toInt(),
+                baseMsMax       = req("LATENCY_BASE_MS_MAX").toInt(),
+                jitterMs        = req("LATENCY_JITTER_MS").toInt(),
+                linkSoftMs      = req("LATENCY_LINK_SOFT_MS").toInt(),
+                linkHardMs      = req("LATENCY_LINK_HARD_MS").toInt(),
+            ),
+            clusterSecret  = opt("CLUSTER_SECRET"),
+        )
+    }
+
+    private fun relevant(env: Map<String, String>): Map<String, String> {
+        val keys = codeDefaults.keys + setOf(
+            "NODE_ID", "LISTEN_PORT", "BOOTSTRAP_HOST", "BOOTSTRAP_PORT",
+            "MAX_NEIGHBORS", "CLUSTER_SECRET",
+        )
+        return env.filterKeys { it in keys }
+    }
+}

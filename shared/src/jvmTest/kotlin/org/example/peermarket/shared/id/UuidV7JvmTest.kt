@@ -22,7 +22,7 @@ class UuidV7JvmTest {
 
     @Test fun `successive ids are time-ordered`() {
         val a = UuidV7.newString()
-        Thread.sleep(2)
+        Thread.sleep(5)
         val b = UuidV7.newString()
         assertNotEquals(a, b)
         assertTrue(a < b, "expected $a < $b lexically (UUIDv7 is time-ordered)")

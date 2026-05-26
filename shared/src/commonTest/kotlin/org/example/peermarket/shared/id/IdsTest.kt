@@ -9,6 +9,9 @@ class IdsTest {
     @Test fun `factories produce distinct values`() {
         assertNotEquals(newNodeId(), newNodeId())
         assertNotEquals(newItemId(), newItemId())
+        assertNotEquals(newShardId(), newShardId())
+        assertNotEquals(newRequestId(), newRequestId())
+        assertNotEquals(newSubscriptionId(), newSubscriptionId())
     }
 
     @Test fun `factories produce non-empty strings`() {

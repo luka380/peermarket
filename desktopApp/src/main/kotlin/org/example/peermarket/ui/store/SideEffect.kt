@@ -1,0 +1,16 @@
+package org.example.peermarket.ui.store
+
+import org.example.peermarket.shared.id.NodeId
+
+/**
+ * Imperative instruction emitted by the reducer for the effect runtime to
+ * execute. Side effects never mutate state directly — they translate into
+ * [Action]s that re-enter the reducer.
+ */
+sealed interface SideEffect {
+    data class OpenWebSocket(val host: String, val port: Int) : SideEffect
+    data object CloseWebSocket : SideEffect
+    data class SendControlFrame(val typeTag: String, val jsonBody: String) : SideEffect
+    data class KillRemote(val target: NodeId) : SideEffect
+    data class EmitEvent(val event: Event) : SideEffect
+}

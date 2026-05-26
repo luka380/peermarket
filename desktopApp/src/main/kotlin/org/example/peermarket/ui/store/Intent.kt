@@ -1,0 +1,22 @@
+package org.example.peermarket.ui.store
+
+import org.example.peermarket.shared.id.NodeId
+
+/** User-originated requests handed to the [Store.dispatch]. */
+sealed interface Intent {
+    data class AttachTo(val host: String, val port: Int) : Intent
+    data object Detach : Intent
+
+    // Commands routed to the attached node — semantically identical to its CLI.
+    data class FireListItem(val name: String, val qty: Int) : Intent
+    data class FireSearch(val name: String) : Intent
+    data class FireSubscribe(val host: String, val port: Int) : Intent
+    data class FireBuy(val itemId: String, val qty: Int) : Intent
+
+    // Observer-only controls — affect simulation, not market state.
+    data class AdjustLatency(val peer: NodeId, val ms: Int) : Intent
+    data class KillNode(val target: NodeId) : Intent
+
+    // Form field updates.
+    data class SetField(val update: PendingForms.() -> PendingForms) : Intent
+}

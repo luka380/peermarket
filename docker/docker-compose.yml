@@ -1,0 +1,88 @@
+name: peermarket
+
+networks:
+  peermarket:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_icc: "true"
+      com.docker.network.bridge.enable_ip_masquerade: "true"
+    ipam:
+      config:
+        - subnet: 10.55.0.0/24
+          gateway: 10.55.0.1
+
+x-node-base: &node-base
+  build:
+    context: ..
+    dockerfile: server/Dockerfile
+  image: peermarket/node:dev
+  depends_on:
+    bootstrap:
+      condition: service_started
+  environment:
+    BOOTSTRAP_HOST: "10.55.0.10"
+    BOOTSTRAP_PORT: "7000"
+    LISTEN_PORT: "7001"
+    CONTROL_PORT: "7901"
+    WEAK_FAIL_MS: "4000"
+    STRONG_FAIL_MS: "10000"
+    SHARD_REPLICAS: "3"
+    SHARD_COUNT: "64"
+    MDNS_ENABLED: "true"
+    MDNS_TIMEOUT_MS: "1500"
+    LATENCY_SIMULATE_ENABLED: "true"
+    LATENCY_BASE_MS_MIN: "20"
+    LATENCY_BASE_MS_MAX: "80"
+    LATENCY_JITTER_MS: "20"
+    LATENCY_LINK_SOFT_MS: "250"
+    LATENCY_LINK_HARD_MS: "750"
+  stop_grace_period: 2s
+
+services:
+
+  bootstrap:
+    <<: *node-base
+    image: peermarket/node:dev
+    depends_on: {}
+    entrypoint: ["/app/bin/server"]
+    command: ["--bootstrap", "7000"]
+    networks:
+      peermarket:
+        ipv4_address: 10.55.0.10
+
+  node-01:
+    <<: *node-base
+    networks: { peermarket: { ipv4_address: 10.55.0.21 } }
+  node-02:
+    <<: *node-base
+    networks: { peermarket: { ipv4_address: 10.55.0.22 } }
+  node-03:
+    <<: *node-base
+    networks: { peermarket: { ipv4_address: 10.55.0.23 } }
+  node-04:
+    <<: *node-base
+    networks: { peermarket: { ipv4_address: 10.55.0.24 } }
+  node-05:
+    <<: *node-base
+    networks: { peermarket: { ipv4_address: 10.55.0.25 } }
+  node-06:
+    <<: *node-base
+    networks: { peermarket: { ipv4_address: 10.55.0.26 } }
+  node-07:
+    <<: *node-base
+    networks: { peermarket: { ipv4_address: 10.55.0.27 } }
+  node-08:
+    <<: *node-base
+    networks: { peermarket: { ipv4_address: 10.55.0.28 } }
+  node-09:
+    <<: *node-base
+    networks: { peermarket: { ipv4_address: 10.55.0.29 } }
+  node-10:
+    <<: *node-base
+    networks: { peermarket: { ipv4_address: 10.55.0.30 } }
+  node-11:
+    <<: *node-base
+    networks: { peermarket: { ipv4_address: 10.55.0.31 } }
+  node-12:
+    <<: *node-base
+    networks: { peermarket: { ipv4_address: 10.55.0.32 } }

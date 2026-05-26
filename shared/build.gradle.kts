@@ -19,5 +19,9 @@ kotlin {
             implementation(libs.uuidCreator)
             implementation(libs.hashing)
         }
+        jvmTest.dependencies {
+            implementation(libs.kotlin.testJunit)
+            implementation(libs.junit)
+        }
     }
 }

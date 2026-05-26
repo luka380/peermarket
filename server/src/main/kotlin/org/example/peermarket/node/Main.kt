@@ -75,7 +75,7 @@ fun main(args: Array<String>) = runBlocking {
                 val body = Json.decodeFromJsonElement(HelloBody.serializer(), env.body)
                 val incoming = FingerTable.Peer(
                     nodeId = NodeId(body.nodeId),
-                    host = "127.0.0.1",
+                    host = body.listenHost,
                     port = body.listenPort,
                     ringKey = body.ringKey,
                 )
@@ -83,6 +83,8 @@ fun main(args: Array<String>) = runBlocking {
                 clock.observe(env.lamport)
                 val w = WelcomeBody(
                     nodeId = selfId.value,
+                    listenHost = bestSelfHost(),
+                    listenPort = cfg.listenPort,
                     ringKey = selfRingKey,
                     knownPeers = finger.neighbors().map {
                         KnownPeer(it.nodeId.value, it.host, it.port, it.ringKey)
@@ -128,7 +130,12 @@ fun main(args: Array<String>) = runBlocking {
     if (seed != null) {
         val peer = PeerAddress(seed.nodeId, seed.host, seed.port)
         links.connect(peer)
-        val hello = HelloBody(nodeId = selfId.value, listenPort = cfg.listenPort, ringKey = selfRingKey)
+        val hello = HelloBody(
+            nodeId = selfId.value,
+            listenHost = bestSelfHost(),
+            listenPort = cfg.listenPort,
+            ringKey = selfRingKey,
+        )
         links.send(
             peer,
             Envelope(
@@ -174,7 +181,10 @@ private suspend fun handleInbound(
         val w = Json.decodeFromJsonElement(WelcomeBody.serializer(), env.body)
         neighbors.observe(
             FingerTable.Peer(
-                nodeId = NodeId(w.nodeId), host = "127.0.0.1", port = 0, ringKey = w.ringKey,
+                nodeId = NodeId(w.nodeId),
+                host = w.listenHost,
+                port = w.listenPort,
+                ringKey = w.ringKey,
             )
         )
         w.knownPeers.forEach { kp ->

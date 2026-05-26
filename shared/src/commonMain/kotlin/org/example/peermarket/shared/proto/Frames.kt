@@ -20,6 +20,7 @@ object FrameType {
 @Serializable
 data class HelloBody(
     val nodeId: String,
+    val listenHost: String,
     val listenPort: Int,
     val ringKey: ULong,
 ) : Body
@@ -27,6 +28,8 @@ data class HelloBody(
 @Serializable
 data class WelcomeBody(
     val nodeId: String,
+    val listenHost: String,
+    val listenPort: Int,
     val ringKey: ULong,
     val knownPeers: List<KnownPeer>,
 ) : Body

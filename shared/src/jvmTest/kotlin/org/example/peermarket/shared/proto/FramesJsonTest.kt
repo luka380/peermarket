@@ -9,7 +9,7 @@ class FramesJsonTest {
     private val j = Json { encodeDefaults = true }
 
     @Test fun `hello body round trip`() {
-        val h = HelloBody(nodeId = "node-a", listenPort = 7001, ringKey = 12345UL)
+        val h = HelloBody(nodeId = "node-a", listenHost = "10.55.0.21", listenPort = 7001, ringKey = 12345UL)
         val s = j.encodeToString(HelloBody.serializer(), h)
         val back = j.decodeFromString(HelloBody.serializer(), s)
         assertEquals(h, back)
@@ -18,10 +18,12 @@ class FramesJsonTest {
     @Test fun `welcome body with peers round trip`() {
         val w = WelcomeBody(
             nodeId = "node-b",
+            listenHost = "10.55.0.22",
+            listenPort = 7001,
             ringKey = 999UL,
             knownPeers = listOf(
-                KnownPeer("node-c", "127.0.0.1", 7002, 5UL),
-                KnownPeer("node-d", "127.0.0.1", 7003, 8UL),
+                KnownPeer("node-c", "10.55.0.23", 7001, 5UL),
+                KnownPeer("node-d", "10.55.0.24", 7001, 8UL),
             ),
         )
         val back = j.decodeFromString(WelcomeBody.serializer(), j.encodeToString(WelcomeBody.serializer(), w))

@@ -55,4 +55,18 @@ class FingerTableTest {
         val ns = ft.neighbors()
         assertEquals(setOf(p1.nodeId, p2.nodeId), ns.map { it.nodeId }.toSet())
     }
+
+    @Test fun `routeStep returns null when self is the destination`() {
+        val self = peer("self")
+        val ft = FingerTable(self)
+        kotlin.test.assertNull(ft.routeStep(target = self.ringKey + 1UL))
+    }
+
+    @Test fun `routeStep returns a peer when the target lies in someone else's arc`() {
+        val self = peer("self")
+        val p = peer("p")
+        val ft = FingerTable(self).also { it.upsert(p) }
+        val hop = ft.routeStep(target = p.ringKey)
+        kotlin.test.assertEquals(p.nodeId, hop?.nodeId)
+    }
 }

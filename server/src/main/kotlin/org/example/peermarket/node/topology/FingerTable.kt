@@ -48,6 +48,20 @@ class FingerTable(val self: Peer) {
         null
     }
 
+    /**
+     * Standard Chord forwarding: if the successor of [target] is self, the
+     * caller is responsible — return null. Otherwise, hop to the closest
+     * preceding finger (or, if none precedes, hop to the successor).
+     */
+    fun routeStep(target: ULong): Peer? = lock.read {
+        val s = slots[0] ?: return@read null
+        if (RingKey.betweenClockwise(target, start = self.ringKey, endInclusive = s.ringKey)) {
+            if (target == self.ringKey) null else s
+        } else {
+            closestPrecedingFinger(target) ?: s
+        }
+    }
+
     /** All known peers — deduplicated, for [SYS-NEIGHBORS]. */
     fun neighbors(): List<Peer> = lock.read { byId.values.toList() }
 

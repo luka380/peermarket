@@ -1,11 +1,9 @@
 package org.example.peermarket.shared.proto
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 
-/**
- * Wire envelope shared by every node-to-node and node-to-GUI frame.
- *
- */
 @Serializable
 data class Envelope(
     val v: Int = 1,
@@ -16,5 +14,15 @@ data class Envelope(
     val lamport: Long,
     val epoch: Long,
     val ttl: Int,
-    val body: kotlinx.serialization.json.JsonElement,
+    val body: JsonElement,
 )
+
+object EnvelopeJson {
+    val codec: Json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+        explicitNulls = false
+    }
+    fun encode(e: Envelope): String = codec.encodeToString(Envelope.serializer(), e)
+    fun decode(s: String): Envelope = codec.decodeFromString(Envelope.serializer(), s)
+}

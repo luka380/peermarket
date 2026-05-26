@@ -30,7 +30,6 @@ dependencies {
     implementation(libs.ktor.clientContentNegotiation)
 
     implementation(libs.jmdns)
-    implementation(libs.typesafeConfig)
     implementation(libs.hashing)
     implementation(libs.uuidCreator)
     implementation(libs.logback)

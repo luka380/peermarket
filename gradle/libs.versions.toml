@@ -12,7 +12,6 @@ material3             = "1.11.0-alpha07"
 jmdns                 = "3.5.9"
 uuidCreator           = "6.0.0"
 hashing               = "0.16"
-typesafeConfig        = "1.4.3"
 
 [libraries]
 # Test
@@ -57,7 +56,6 @@ logback                 = { module = "ch.qos.logback:logback-classic", version.r
 jmdns                   = { module = "org.jmdns:jmdns",                                version.ref = "jmdns" }
 uuidCreator             = { module = "com.github.f4b6a3:uuid-creator",                 version.ref = "uuidCreator" }
 hashing                 = { module = "net.openhft:zero-allocation-hashing",            version.ref = "hashing" }
-typesafeConfig          = { module = "com.typesafe:config",                            version.ref = "typesafeConfig" }
 
 [plugins]
 composeMultiplatform   = { id = "org.jetbrains.compose",                version.ref = "composeMultiplatform" }

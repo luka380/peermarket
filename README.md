@@ -33,3 +33,42 @@ resource, simulated latency and a Compose desktop inspector.
 
 The current code is the **module scaffold**; the distributed logic is
 implemented in follow-up work.
+
+## Manual smoke test (two nodes)
+
+Three terminals. From the repo root.
+
+**Terminal 1 — bootstrap server**
+
+```bash
+./gradlew :server:run --args="--bootstrap 7000"
+```
+
+**Terminal 2 — node A**
+
+```bash
+# minimal .env for node A
+cat > node-a.env <<'EOF'
+LISTEN_PORT=7101
+CONTROL_PORT=7901
+BOOTSTRAP_HOST=127.0.0.1
+BOOTSTRAP_PORT=7000
+EOF
+
+./gradlew :server:run --args="node-a.env"
+```
+
+**Terminal 3 — node B**
+
+```bash
+cat > node-b.env <<'EOF'
+LISTEN_PORT=7102
+CONTROL_PORT=7902
+BOOTSTRAP_HOST=127.0.0.1
+BOOTSTRAP_PORT=7000
+EOF
+
+./gradlew :server:run --args="node-b.env"
+```
+
+Both node terminals will print a `[SYS-NEIGHBORS]` line that includes the other node's UUIDv7 id once the join handshake completes.

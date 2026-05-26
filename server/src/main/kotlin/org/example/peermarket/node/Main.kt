@@ -1,24 +1,202 @@
 package org.example.peermarket.node
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import org.example.peermarket.node.config.ConfigLoader
+import org.example.peermarket.node.config.NodeConfig
+import org.example.peermarket.node.discovery.BootstrapClient
+import org.example.peermarket.node.discovery.BootstrapServer
+import org.example.peermarket.node.discovery.DiscoveryFacade
+import org.example.peermarket.node.discovery.MdnsDiscovery
 import org.example.peermarket.node.log.MarketLogger
+import org.example.peermarket.node.topology.FingerTable
+import org.example.peermarket.node.topology.NeighborManager
+import org.example.peermarket.node.topology.RingKey
+import org.example.peermarket.node.transport.Heartbeat
+import org.example.peermarket.node.transport.LatencyShaper
+import org.example.peermarket.node.transport.LinkManager
+import org.example.peermarket.node.transport.PeerAddress
+import org.example.peermarket.node.transport.PeerClient
+import org.example.peermarket.node.transport.PeerServer
+import org.example.peermarket.shared.id.NodeId
+import org.example.peermarket.shared.id.UuidV7
+import org.example.peermarket.shared.proto.Envelope
+import org.example.peermarket.shared.proto.FrameType
+import org.example.peermarket.shared.proto.HelloBody
+import org.example.peermarket.shared.proto.KnownPeer
+import org.example.peermarket.shared.proto.PongBody
+import org.example.peermarket.shared.proto.WelcomeBody
+import org.example.peermarket.shared.time.LamportClock
+import java.nio.file.Paths
+import kotlin.math.ceil
+import kotlin.math.log2
 
-/**
- * CLI entry for a single PeerMarket node.
- *
- * Subsystems are stubs for now — they are wired up in the implementation
- * plan that follows this spec.
- */
-fun main(args: Array<String>) {
-    val configPath = args.firstOrNull() ?: "node.conf"
-    MarketLogger.boot("starting node with config=$configPath")
-    // Lifecycle stub. Real boot order:
-    //   1. Load config
-    //   2. Resolve node_id (UUIDv7)
-    //   3. Start LatencyShaper
-    //   4. Start Ktor server (/ws, /control)
-    //   5. Discovery (mDNS → fallback bootstrap)
-    //   6. Join overlay (Chord finger table, shard membership)
-    //   7. Start heartbeats, gossip, mutex managers
-    //   8. CLI loop on stdin: list_item / search / subscribe / buy / stop
-    println("PeerMarket node scaffold up — implementation pending.")
+fun main(args: Array<String>) = runBlocking {
+    // Same image acts as either node or bootstrap.
+    if (args.firstOrNull() == "--bootstrap") {
+        val port = args.getOrNull(1)?.toIntOrNull() ?: 7000
+        BootstrapServer(port).start()
+        MarketLogger.boot("bootstrap listening on $port")
+        delay(Long.MAX_VALUE)
+        return@runBlocking
+    }
+
+    val cfg = loadConfig(args)
+    val selfId = NodeId(cfg.nodeId ?: UuidV7.newString())
+    val selfRingKey = RingKey.of(selfId)
+    MarketLogger.boot("nodeId=${selfId.value} ringKey=$selfRingKey listen=${cfg.listenPort}")
+
+    val clock = LamportClock()
+    val shaper = LatencyShaper(
+        baseRange = cfg.latency.baseMsMin..cfg.latency.baseMsMax,
+        jitter    = cfg.latency.jitterMs,
+    )
+    val self = FingerTable.Peer(
+        nodeId = selfId, host = bestSelfHost(), port = cfg.listenPort, ringKey = selfRingKey,
+    )
+    val finger = FingerTable(self)
+    val neighbors = NeighborManager(
+        selfId = selfId,
+        table = finger,
+        maxNeighbors = cfg.maxNeighbors ?: defaultMaxNeighbors(estimatedSize = 8, replicas = cfg.shardReplicas),
+    )
+
+    val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+    val peerClient = PeerClient()
+    val links = LinkManager(peerClient, shaper, onInbound = { env -> handleInbound(env, clock, neighbors) })
+
+    val server = PeerServer(listenPort = cfg.listenPort) { env, reply ->
+        when (env.type) {
+            FrameType.HELLO -> {
+                val body = Json.decodeFromJsonElement(HelloBody.serializer(), env.body)
+                val incoming = FingerTable.Peer(
+                    nodeId = NodeId(body.nodeId),
+                    host = "127.0.0.1",
+                    port = body.listenPort,
+                    ringKey = body.ringKey,
+                )
+                neighbors.observe(incoming)
+                clock.observe(env.lamport)
+                val w = WelcomeBody(
+                    nodeId = selfId.value,
+                    ringKey = selfRingKey,
+                    knownPeers = finger.neighbors().map {
+                        KnownPeer(it.nodeId.value, it.host, it.port, it.ringKey)
+                    },
+                )
+                reply(
+                    Envelope(
+                        type = FrameType.WELCOME,
+                        msgId = UuidV7.newString(),
+                        from = selfId.value,
+                        to = body.nodeId,
+                        lamport = clock.tick(),
+                        epoch = 0, ttl = 1,
+                        body = Json.encodeToJsonElement(WelcomeBody.serializer(), w),
+                    )
+                )
+            }
+            FrameType.PING -> {
+                clock.observe(env.lamport)
+                reply(
+                    Envelope(
+                        type = FrameType.PONG,
+                        msgId = UuidV7.newString(),
+                        from = selfId.value, to = env.from,
+                        lamport = clock.tick(), epoch = 0, ttl = 1,
+                        body = Json.encodeToJsonElement(
+                            PongBody.serializer(),
+                            PongBody(seq = 0, observedLamport = env.lamport),
+                        ),
+                    )
+                )
+            }
+            else -> handleInbound(env, clock, neighbors)
+        }
+    }
+    server.start()
+
+    val mdns = MdnsDiscovery().also { it.start(); it.advertise(selfId.value, cfg.listenPort) }
+    val discovery = DiscoveryFacade(cfg, mdns, BootstrapClient(cfg.bootstrap.host, cfg.bootstrap.port))
+    discovery.registerWithBootstrap(selfId.value, bestSelfHost(), cfg.listenPort)
+
+    val seed = discovery.findSeed(selfId.value)
+    if (seed != null) {
+        val peer = PeerAddress(seed.nodeId, seed.host, seed.port)
+        links.connect(peer)
+        val hello = HelloBody(nodeId = selfId.value, listenPort = cfg.listenPort, ringKey = selfRingKey)
+        links.send(
+            peer,
+            Envelope(
+                type = FrameType.HELLO,
+                msgId = UuidV7.newString(),
+                from = selfId.value, to = seed.nodeId,
+                lamport = clock.tick(), epoch = 0, ttl = 1,
+                body = Json.encodeToJsonElement(HelloBody.serializer(), hello),
+            ),
+        )
+    } else {
+        MarketLogger.neighbors(selfId, emptyList())
+    }
+
+    Heartbeat(
+        scope = scope,
+        periodMs = 1_000L,
+        selfNodeId = selfId.value,
+        send = { peer, env -> links.send(peer, env) },
+        peersSnapshot = {
+            finger.neighbors().map { PeerAddress(it.nodeId.value, it.host, it.port) }
+        },
+        currentLamport = { clock.now() },
+        currentEpoch = { 0L },
+    ).start()
+
+    awaitShutdown()
+}
+
+private fun loadConfig(args: Array<String>): NodeConfig {
+    val envArg = args.firstOrNull { it.endsWith(".env") }
+    val envPath = envArg?.let { Paths.get(it) }
+    return ConfigLoader.load(envFile = envPath, processEnv = System.getenv())
+}
+
+private suspend fun handleInbound(
+    env: Envelope,
+    clock: LamportClock,
+    neighbors: NeighborManager,
+) {
+    clock.observe(env.lamport)
+    if (env.type == FrameType.WELCOME) {
+        val w = Json.decodeFromJsonElement(WelcomeBody.serializer(), env.body)
+        neighbors.observe(
+            FingerTable.Peer(
+                nodeId = NodeId(w.nodeId), host = "127.0.0.1", port = 0, ringKey = w.ringKey,
+            )
+        )
+        w.knownPeers.forEach { kp ->
+            neighbors.observe(
+                FingerTable.Peer(
+                    nodeId = NodeId(kp.nodeId), host = kp.host, port = kp.port, ringKey = kp.ringKey,
+                )
+            )
+        }
+    }
+}
+
+private fun bestSelfHost(): String =
+    runCatching { java.net.InetAddress.getLocalHost().hostAddress }.getOrDefault("127.0.0.1")
+
+private fun defaultMaxNeighbors(estimatedSize: Int, replicas: Int): Int =
+    (2 * ceil(log2(estimatedSize.coerceAtLeast(2).toDouble())).toInt()) + replicas
+
+private suspend fun awaitShutdown() {
+    val stop = java.util.concurrent.CountDownLatch(1)
+    Runtime.getRuntime().addShutdownHook(Thread { stop.countDown() })
+    while (stop.count > 0) {
+        delay(500)
+    }
 }

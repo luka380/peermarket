@@ -1,40 +1,50 @@
 package org.example.peermarket.ui
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import org.example.peermarket.ui.store.Intent
+import org.example.peermarket.ui.components.GraphCanvas
+import org.example.peermarket.ui.screens.attach.AttachBar
+import org.example.peermarket.ui.screens.log.LogPanel
+import org.example.peermarket.ui.screens.market.MarketPanel
 import org.example.peermarket.ui.store.Store
 
 @Composable
 fun AppRoot(store: Store) {
     val state by store.state.collectAsStateWithLifecycle()
     MaterialTheme {
-        Surface(modifier = Modifier.fillMaxSize()) {
-            Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-                Text("PeerMarket Inspector", style = MaterialTheme.typography.titleLarge)
+        Surface(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().padding(12.dp)) {
+                AttachBar(state, store::dispatch)
                 Spacer(Modifier.height(8.dp))
-                Text(
-                    when {
-                        state.attachedNode == null ->
-                            "Not attached. Use Attach to connect to a node's /control endpoint."
-                        else -> "Attached to ${state.attachedNode}"
+                Row(Modifier.fillMaxWidth().weight(1f)) {
+                    // Left: graph
+                    Surface(
+                        Modifier.weight(2f).fillMaxHeight().padding(end = 8.dp),
+                        tonalElevation = 1.dp,
+                    ) {
+                        GraphCanvas(state, store::dispatch)
                     }
-                )
-                Spacer(Modifier.height(16.dp))
-                Button(onClick = { store.dispatch(Intent.AttachTo("127.0.0.1", 7901)) }) {
-                    Text("Attach to 127.0.0.1:7901")
+                    // Right: market panel
+                    Surface(
+                        Modifier.weight(1f).fillMaxHeight(),
+                        tonalElevation = 1.dp,
+                    ) {
+                        MarketPanel(state, store::dispatch)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                // Bottom: log tail
+                Surface(
+                    Modifier.fillMaxWidth().height(220.dp),
+                    color = Color(0xFF101418),
+                    tonalElevation = 2.dp,
+                ) {
+                    LogPanel(state)
                 }
             }
         }

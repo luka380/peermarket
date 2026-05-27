@@ -45,3 +45,55 @@ data class PongBody(val seq: Long, val observedLamport: Long) : Body
 
 @Serializable
 data object ByeBody : Body
+
+object ShardFrameType {
+    const val MEMBERSHIP_GOSSIP = "MEMBERSHIP_GOSSIP"
+    const val LIST_ITEM         = "LIST_ITEM"
+    const val LIST_ITEM_ACK     = "LIST_ITEM_ACK"
+    const val REPLICATE_ITEM    = "REPLICATE_ITEM"
+    const val REPLICATE_ACK     = "REPLICATE_ACK"
+}
+
+@Serializable
+data class MembershipEntry(val shardIndex: Int, val members: List<String>)
+
+@Serializable
+data class MembershipGossipBody(
+    val epoch: Long,
+    val lamport: Long,
+    val entries: List<MembershipEntry>,
+) : Body
+
+@Serializable
+data class ListItemBody(
+    val itemId: String,
+    val name: String,
+    val qty: Int,
+    val ownerId: String,
+    val epoch: Long,
+    val lamport: Long,
+) : Body
+
+@Serializable
+data class ListItemAckBody(
+    val itemId: String,
+    val accepted: Boolean,
+    val reason: String? = null,
+) : Body
+
+@Serializable
+data class ReplicateItemBody(
+    val itemId: String,
+    val name: String,
+    val qty: Int,
+    val ownerId: String,
+    val epoch: Long,
+    val lamport: Long,
+) : Body
+
+@Serializable
+data class ReplicateAckBody(
+    val itemId: String,
+    val epoch: Long,
+    val lamport: Long,
+) : Body

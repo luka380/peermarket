@@ -49,8 +49,10 @@ class Replication(
         val result: CompletableDeferred<ListItemAckBody>,
     )
 
-    /** Primary entry-point for LIST_ITEM. Returns the body of the LIST_ITEM_ACK. */
-    suspend fun handleListItem(body: ListItemBody, replyTo: NodeId): ListItemAckBody {
+    /** Primary entry-point for LIST_ITEM. Returns the body of the LIST_ITEM_ACK.
+     *  [origMsgId] is the msgId of the incoming LIST_ITEM envelope; it is echoed back
+     *  in the LIST_ITEM_ACK so the originator can correlate the response. */
+    suspend fun handleListItem(body: ListItemBody, replyTo: NodeId, origMsgId: String): ListItemAckBody {
         val shard = shardOf(ItemId(body.itemId))
         val replicas = membership.snapshot().replicasOf(shard)
         if (selfId != replicas.firstOrNull()) {
@@ -73,7 +75,7 @@ class Replication(
         val target = (writeQuorum - 1).coerceAtLeast(0)
         if (target == 0 || followers.isEmpty()) {
             val ack = ListItemAckBody(body.itemId, accepted = true)
-            outbound.send(replyTo, ackEnvelope(replyTo, ack, body.lamport))
+            outbound.send(replyTo, ackEnvelope(replyTo, ack, body.lamport, origMsgId))
             return ack
         }
 
@@ -98,7 +100,7 @@ class Replication(
             inflight.remove(ItemId(body.itemId))
             ListItemAckBody(body.itemId, accepted = false, reason = "quorum_failed")
         }
-        outbound.send(replyTo, ackEnvelope(replyTo, ack, body.lamport))
+        outbound.send(replyTo, ackEnvelope(replyTo, ack, body.lamport, origMsgId))
         return ack
     }
 
@@ -157,10 +159,10 @@ class Replication(
             ),
         )
 
-    private fun ackEnvelope(toNodeId: NodeId, ack: ListItemAckBody, lamport: Long): Envelope =
+    private fun ackEnvelope(toNodeId: NodeId, ack: ListItemAckBody, lamport: Long, msgId: String): Envelope =
         Envelope(
             type = ShardFrameType.LIST_ITEM_ACK,
-            msgId = UuidV7.newString(),
+            msgId = msgId,
             from = selfId.value, to = toNodeId.value,
             lamport = lamport, epoch = 0, ttl = 1,
             body = Json.encodeToJsonElement(ListItemAckBody.serializer(), ack),

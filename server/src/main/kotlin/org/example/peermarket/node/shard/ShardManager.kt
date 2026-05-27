@@ -33,7 +33,7 @@ class ShardManager(
             }
             ShardFrameType.LIST_ITEM -> {
                 val body = Json.decodeFromJsonElement(ListItemBody.serializer(), envelope.body)
-                scope.launch { replication.handleListItem(body, replyTo = replyTo) }
+                scope.launch { replication.handleListItem(body, replyTo = replyTo, origMsgId = envelope.msgId) }
                 return true
             }
             ShardFrameType.REPLICATE_ITEM -> {

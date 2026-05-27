@@ -56,6 +56,7 @@ class ReplicationTest {
                     lamport = 10,
                 ),
                 replyTo = NodeId("originator"),
+                origMsgId = "test-msg-1",
             )
         }
 
@@ -121,6 +122,7 @@ class ReplicationTest {
         val ack = replication.handleListItem(
             ListItemBody(itemId = itemId, name = "x", qty = 1, ownerId = "o", epoch = 1, lamport = 1),
             replyTo = NodeId("originator"),
+            origMsgId = "test-msg-2",
         )
         assertEquals(false, ack.accepted)
         assertEquals("not_primary", ack.reason)
@@ -141,6 +143,7 @@ class ReplicationTest {
         val ack = replication.handleListItem(
             ListItemBody(itemId = itemId, name = "x", qty = 9, ownerId = "o", epoch = 1, lamport = 1),
             replyTo = NodeId("originator"),
+            origMsgId = "test-msg-3",
         )
         assertEquals(true, ack.accepted)
         assertEquals(9, store.get(ItemId(itemId))!!.qty)

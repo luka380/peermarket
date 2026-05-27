@@ -97,6 +97,7 @@ class ShardManagerIT {
                 ownerId = idA.value, epoch = 1, lamport = 1,
             ),
             replyTo = idA,
+            origMsgId = "test-msg-1",
         )
 
         // Wait until B's store has the item (REPLICATE_ITEM was delivered).

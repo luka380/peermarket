@@ -122,3 +122,18 @@ data class SubRegisterBody(val subscriberNodeId: String, val subscriberHost: Str
 
 @Serializable
 data class SubNotifyBody(val publisherId: String, val itemId: String) : Body
+
+object FailureFrameType {
+    const val WITNESS_REQUEST = "WITNESS_REQUEST"
+    const val WITNESS_REPLY   = "WITNESS_REPLY"
+}
+
+@Serializable
+data class WitnessRequestBody(val suspectNodeId: String) : Body
+
+@Serializable
+data class WitnessReplyBody(
+    val suspectNodeId: String,
+    val ok: Boolean,
+    val staleMs: Long,
+) : Body

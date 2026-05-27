@@ -1,0 +1,142 @@
+package org.example.peermarket.ui.store.effects
+
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.cio.CIO
+import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
+import io.ktor.client.plugins.websocket.WebSockets
+import io.ktor.client.plugins.websocket.webSocketSession
+import io.ktor.http.HttpMethod
+import io.ktor.websocket.Frame
+import io.ktor.websocket.close
+import io.ktor.websocket.readText
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.consumeEach
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.Json
+import org.example.peermarket.shared.id.NodeId
+import org.example.peermarket.shared.id.UuidV7
+import org.example.peermarket.shared.proto.ControlFrameType
+import org.example.peermarket.shared.proto.ControlPeerView
+import org.example.peermarket.shared.proto.Envelope
+import org.example.peermarket.shared.proto.EnvelopeJson
+import org.example.peermarket.shared.proto.EventBody
+import org.example.peermarket.shared.proto.SnapshotBody
+import org.example.peermarket.ui.store.Action
+import org.example.peermarket.ui.store.Health
+import org.example.peermarket.ui.store.LinkView
+import org.example.peermarket.ui.store.NodeView
+import org.example.peermarket.ui.store.SideEffect
+import org.example.peermarket.ui.store.Store
+
+class WebSocketEffectHandler(
+    private val store: Store,
+    private val scope: CoroutineScope =
+        CoroutineScope(Dispatchers.IO + SupervisorJob()),
+) {
+    private val http = HttpClient(CIO) { install(WebSockets) }
+    private val lock = Mutex()
+    private var session: DefaultClientWebSocketSession? = null
+    private var pump: Job? = null
+
+    init {
+        store.registerEffectHandler { effect ->
+            scope.launch { handle(effect) }
+        }
+    }
+
+    private suspend fun handle(effect: SideEffect) {
+        when (effect) {
+            is SideEffect.OpenWebSocket -> open(effect.host, effect.port)
+            SideEffect.CloseWebSocket -> closeQuietly()
+            is SideEffect.SendControlFrame -> send(effect.typeTag, effect.jsonBody)
+            is SideEffect.KillRemote -> send("KILL", "{}")
+            is SideEffect.EmitEvent -> { /* handled inside Store */ }
+        }
+    }
+
+    private suspend fun open(host: String, port: Int) {
+        closeQuietly()
+        try {
+            val s = http.webSocketSession(method = HttpMethod.Get, host = host, port = port, path = "/control")
+            lock.withLock { session = s }
+            pump = scope.launch {
+                try {
+                    s.incoming.consumeEach { frame ->
+                        if (frame is Frame.Text) onFrame(EnvelopeJson.decode(frame.readText()))
+                    }
+                } catch (t: Throwable) {
+                    store.submit(Action.WebSocketError(t.message ?: "session error"))
+                } finally {
+                    lock.withLock { if (session === s) session = null }
+                    store.submit(Action.DetachedFromNode)
+                }
+            }
+        } catch (t: Throwable) {
+            store.submit(Action.WebSocketError("connect failed: ${t.message}"))
+        }
+    }
+
+    private suspend fun closeQuietly() {
+        pump?.cancel(); pump = null
+        val s = lock.withLock { val v = session; session = null; v }
+        s?.let { runCatching { it.close() } }
+    }
+
+    private suspend fun send(typeTag: String, jsonBody: String) {
+        val s = lock.withLock { session } ?: return
+        val env = Envelope(
+            type = typeTag,
+            msgId = UuidV7.newString(),
+            from = "gui", to = "node",
+            lamport = 0, epoch = 0, ttl = 1,
+            body = Json.parseToJsonElement(jsonBody.ifEmpty { "{}" }),
+        )
+        runCatching { s.send(Frame.Text(EnvelopeJson.encode(env))) }
+    }
+
+    private fun onFrame(env: Envelope) {
+        when (env.type) {
+            ControlFrameType.SNAPSHOT -> {
+                val body = Json.decodeFromJsonElement(SnapshotBody.serializer(), env.body)
+                store.submit(Action.AttachedToNode(NodeId(body.selfNodeId), body.selfHost, body.selfPort))
+                val nodes = (listOf(viewSelf(body)) + body.neighbors.map { viewPeer(it) })
+                    .associateBy { it.id }
+                val links = body.neighbors.map {
+                    LinkView(
+                        a = NodeId(body.selfNodeId),
+                        b = NodeId(it.nodeId),
+                        rttMs = it.rttMs,
+                        simulatedMs = it.simulatedMs,
+                    )
+                }
+                store.submit(Action.SnapshotReceived(nodes, links))
+            }
+            ControlFrameType.EVENT -> {
+                val body = Json.decodeFromJsonElement(EventBody.serializer(), env.body)
+                store.submit(Action.LogLineReceived(body.line))
+            }
+        }
+    }
+
+    private fun viewSelf(b: SnapshotBody): NodeView = NodeView(
+        id = NodeId(b.selfNodeId),
+        host = b.selfHost,
+        port = b.selfPort,
+        health = Health.LIVE,
+        shards = emptyList(),
+        lamport = 0,
+    )
+
+    private fun viewPeer(p: ControlPeerView): NodeView = NodeView(
+        id = NodeId(p.nodeId),
+        host = p.host, port = p.port,
+        health = Health.LIVE,
+        shards = emptyList(),
+        lamport = 0,
+    )
+}

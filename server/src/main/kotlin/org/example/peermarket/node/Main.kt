@@ -22,6 +22,12 @@ import org.example.peermarket.node.transport.LinkManager
 import org.example.peermarket.node.transport.PeerAddress
 import org.example.peermarket.node.transport.PeerClient
 import org.example.peermarket.node.transport.PeerServer
+import org.example.peermarket.node.shard.InitialAssignment
+import org.example.peermarket.node.shard.ItemStore
+import org.example.peermarket.node.shard.ReadRepair
+import org.example.peermarket.node.shard.Replication
+import org.example.peermarket.node.shard.ShardManager
+import org.example.peermarket.node.shard.ShardMembershipStore
 import org.example.peermarket.shared.id.NodeId
 import org.example.peermarket.shared.id.UuidV7
 import org.example.peermarket.shared.proto.Envelope
@@ -68,6 +74,34 @@ fun main(args: Array<String>) = runBlocking {
     val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     val peerClient = PeerClient()
     val links = LinkManager(peerClient, shaper, onInbound = { env -> handleInbound(env, clock, neighbors) })
+
+    // ---- Shard layer ----
+    val membershipStore = ShardMembershipStore(
+        InitialAssignment.compute(nodes = listOf(selfId), replicas = cfg.shardReplicas)
+    )
+    val itemStore = ItemStore()
+    val outboundAdapter = object : Replication.Outbound {
+        override suspend fun send(toNodeId: NodeId, envelope: Envelope) {
+            val peer = finger.neighbors().firstOrNull { it.nodeId == toNodeId }
+                ?: return  // unknown peer — drop quietly; gossip will fix membership
+            links.send(PeerAddress(peer.nodeId.value, peer.host, peer.port), envelope)
+        }
+    }
+    val replication = Replication(
+        selfId = selfId,
+        membership = membershipStore,
+        store = itemStore,
+        outbound = outboundAdapter,
+        writeQuorum = maxOf(1, (cfg.shardReplicas + 1) / 2),
+    )
+    val readRepair = ReadRepair(selfId = selfId, outbound = outboundAdapter)
+    val shardManager = ShardManager(
+        selfId = selfId,
+        membership = membershipStore,
+        store = itemStore,
+        replication = replication,
+        readRepair = readRepair,
+    )
 
     val server = PeerServer(listenPort = cfg.listenPort) { env, reply ->
         when (env.type) {
@@ -117,7 +151,11 @@ fun main(args: Array<String>) = runBlocking {
                     )
                 )
             }
-            else -> handleInbound(env, clock, neighbors)
+            else -> {
+                if (!shardManager.handle(env, replyTo = NodeId(env.from))) {
+                    handleInbound(env, clock, neighbors)
+                }
+            }
         }
     }
     server.start()

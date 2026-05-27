@@ -1,0 +1,59 @@
+package org.example.peermarket.node.market
+
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import org.example.peermarket.node.log.MarketLogger
+import org.example.peermarket.node.shard.Replication
+import org.example.peermarket.node.shard.ShardMembershipStore
+import org.example.peermarket.shared.id.ItemId
+import org.example.peermarket.shared.id.NodeId
+import org.example.peermarket.shared.id.UuidV7
+import org.example.peermarket.shared.proto.Envelope
+import org.example.peermarket.shared.proto.ListItemAckBody
+import org.example.peermarket.shared.proto.ListItemBody
+import org.example.peermarket.shared.proto.ShardFrameType
+import org.example.peermarket.shared.shard.shardOf
+import org.example.peermarket.shared.time.LamportClock
+
+class ListItemOriginator(
+    private val selfId: NodeId,
+    private val membership: ShardMembershipStore,
+    private val outbound: Replication.Outbound,
+    private val clock: LamportClock,
+    private val pending: OriginatorPending<ListItemAckBody>,
+    private val ackTimeoutMs: Long = 5_000L,
+) {
+
+    /** Returns the ack body. Emits [MARKET-LIST] if accepted. */
+    suspend fun publish(name: String, qty: Int): ListItemAckBody {
+        val itemId = UuidV7.newString()
+        val ts = clock.tick()
+        val shard = shardOf(ItemId(itemId))
+        val primary = membership.snapshot().primaryOf(shard)
+            ?: return ListItemAckBody(itemId, accepted = false, reason = "no_primary")
+
+        val msgId = UuidV7.newString()
+        val deferred = pending.register(msgId)
+        val body = ListItemBody(
+            itemId = itemId, name = name, qty = qty, ownerId = selfId.value,
+            epoch = membership.snapshot().epoch, lamport = ts,
+        )
+        outbound.send(
+            primary,
+            Envelope(
+                type = ShardFrameType.LIST_ITEM,
+                msgId = msgId,
+                from = selfId.value, to = primary.value,
+                lamport = ts, epoch = membership.snapshot().epoch, ttl = 1,
+                body = Json.encodeToJsonElement(ListItemBody.serializer(), body),
+            ),
+        )
+        val ack = try { withTimeout(ackTimeoutMs) { deferred.await() } }
+        catch (_: Throwable) {
+            pending.cancel(msgId)
+            return ListItemAckBody(itemId, accepted = false, reason = "ack_timeout")
+        }
+        if (ack.accepted) MarketLogger.marketList(ItemId(itemId), name, qty)
+        return ack
+    }
+}

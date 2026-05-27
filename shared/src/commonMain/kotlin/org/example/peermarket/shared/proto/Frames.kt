@@ -97,3 +97,28 @@ data class ReplicateAckBody(
     val epoch: Long,
     val lamport: Long,
 ) : Body
+
+object MarketFrameType {
+    const val SEARCH_QUERY  = "SEARCH_QUERY"
+    const val SEARCH_RESULT = "SEARCH_RESULT"
+    const val SUB_REGISTER  = "SUB_REGISTER"
+    const val SUB_NOTIFY    = "SUB_NOTIFY"
+}
+
+@Serializable
+data class SearchQueryBody(val query: String) : Body
+
+@Serializable
+data class SearchResultItem(
+    val itemId: String, val name: String, val qty: Int, val ownerId: String,
+    val epoch: Long, val lamport: Long,
+)
+
+@Serializable
+data class SearchResultBody(val matches: List<SearchResultItem>) : Body
+
+@Serializable
+data class SubRegisterBody(val subscriberNodeId: String, val subscriberHost: String, val subscriberPort: Int) : Body
+
+@Serializable
+data class SubNotifyBody(val publisherId: String, val itemId: String) : Body

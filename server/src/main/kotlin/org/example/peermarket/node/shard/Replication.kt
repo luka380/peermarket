@@ -1,0 +1,168 @@
+package org.example.peermarket.node.shard
+
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import java.util.concurrent.ConcurrentHashMap
+import org.example.peermarket.shared.id.ItemId
+import org.example.peermarket.shared.id.NodeId
+import org.example.peermarket.shared.id.UuidV7
+import org.example.peermarket.shared.proto.Envelope
+import org.example.peermarket.shared.proto.ListItemAckBody
+import org.example.peermarket.shared.proto.ListItemBody
+import org.example.peermarket.shared.proto.ReplicateAckBody
+import org.example.peermarket.shared.proto.ReplicateItemBody
+import org.example.peermarket.shared.proto.ShardFrameType
+import org.example.peermarket.shared.shard.shardOf
+
+/**
+ * Implements the primary-write-quorum replication for items.
+ *
+ * Originator -> primary: LIST_ITEM
+ * primary -> followers: REPLICATE_ITEM (and self-upsert)
+ * followers -> primary: REPLICATE_ACK
+ * primary -> originator: LIST_ITEM_ACK
+ */
+class Replication(
+    private val selfId: NodeId,
+    private val membership: ShardMembershipStore,
+    private val store: ItemStore,
+    private val outbound: Outbound,
+    private val writeQuorum: Int,
+    private val scope: CoroutineScope =
+        CoroutineScope(Dispatchers.Default + SupervisorJob()),
+    private val ackTimeoutMs: Long = 5_000L,
+) {
+    interface Outbound {
+        suspend fun send(toNodeId: NodeId, envelope: Envelope)
+    }
+
+    /** itemId -> pending ack counter + result deferred. */
+    private val inflight = ConcurrentHashMap<ItemId, InflightWrite>()
+
+    private data class InflightWrite(
+        var acksRemaining: Int,
+        val result: CompletableDeferred<ListItemAckBody>,
+    )
+
+    /** Primary entry-point for LIST_ITEM. Returns the body of the LIST_ITEM_ACK. */
+    suspend fun handleListItem(body: ListItemBody, replyTo: NodeId): ListItemAckBody {
+        val shard = shardOf(ItemId(body.itemId))
+        val replicas = membership.snapshot().replicasOf(shard)
+        if (selfId != replicas.firstOrNull()) {
+            return ListItemAckBody(body.itemId, accepted = false, reason = "not_primary")
+        }
+
+        // Persist locally first (self counts toward quorum).
+        store.upsert(
+            StoredItem(
+                id = ItemId(body.itemId),
+                name = body.name,
+                qty = body.qty,
+                ownerId = NodeId(body.ownerId),
+                epoch = body.epoch,
+                lamport = body.lamport,
+            )
+        )
+
+        val followers = replicas.drop(1)
+        val target = (writeQuorum - 1).coerceAtLeast(0)
+        if (target == 0 || followers.isEmpty()) {
+            val ack = ListItemAckBody(body.itemId, accepted = true)
+            outbound.send(replyTo, ackEnvelope(replyTo, ack, body.lamport))
+            return ack
+        }
+
+        val deferred = CompletableDeferred<ListItemAckBody>()
+        inflight[ItemId(body.itemId)] = InflightWrite(acksRemaining = target, result = deferred)
+
+        for (f in followers) {
+            scope.launch {
+                outbound.send(
+                    f,
+                    replicateEnvelope(
+                        toNodeId = f,
+                        item = body,
+                    ),
+                )
+            }
+        }
+
+        val ack = try {
+            withTimeout(ackTimeoutMs) { deferred.await() }
+        } catch (_: Throwable) {
+            inflight.remove(ItemId(body.itemId))
+            ListItemAckBody(body.itemId, accepted = false, reason = "quorum_failed")
+        }
+        outbound.send(replyTo, ackEnvelope(replyTo, ack, body.lamport))
+        return ack
+    }
+
+    fun handleReplicateAck(body: ReplicateAckBody) {
+        val key = ItemId(body.itemId)
+        val pending = inflight[key] ?: return
+        synchronized(pending) {
+            pending.acksRemaining--
+            if (pending.acksRemaining <= 0 && !pending.result.isCompleted) {
+                pending.result.complete(ListItemAckBody(body.itemId, accepted = true))
+                inflight.remove(key)
+            }
+        }
+    }
+
+    /** Follower entry-point. Upserts and replies with REPLICATE_ACK. */
+    suspend fun handleReplicateItem(body: ReplicateItemBody, from: NodeId) {
+        store.upsert(
+            StoredItem(
+                id = ItemId(body.itemId),
+                name = body.name,
+                qty = body.qty,
+                ownerId = NodeId(body.ownerId),
+                epoch = body.epoch,
+                lamport = body.lamport,
+            )
+        )
+        outbound.send(
+            from,
+            Envelope(
+                type = ShardFrameType.REPLICATE_ACK,
+                msgId = UuidV7.newString(),
+                from = selfId.value, to = from.value,
+                lamport = body.lamport, epoch = body.epoch, ttl = 1,
+                body = Json.encodeToJsonElement(
+                    ReplicateAckBody.serializer(),
+                    ReplicateAckBody(itemId = body.itemId, epoch = body.epoch, lamport = body.lamport),
+                ),
+            ),
+        )
+    }
+
+    private fun replicateEnvelope(toNodeId: NodeId, item: ListItemBody): Envelope =
+        Envelope(
+            type = ShardFrameType.REPLICATE_ITEM,
+            msgId = UuidV7.newString(),
+            from = selfId.value, to = toNodeId.value,
+            lamport = item.lamport, epoch = item.epoch, ttl = 1,
+            body = Json.encodeToJsonElement(
+                ReplicateItemBody.serializer(),
+                ReplicateItemBody(
+                    itemId = item.itemId,
+                    name = item.name, qty = item.qty, ownerId = item.ownerId,
+                    epoch = item.epoch, lamport = item.lamport,
+                ),
+            ),
+        )
+
+    private fun ackEnvelope(toNodeId: NodeId, ack: ListItemAckBody, lamport: Long): Envelope =
+        Envelope(
+            type = ShardFrameType.LIST_ITEM_ACK,
+            msgId = UuidV7.newString(),
+            from = selfId.value, to = toNodeId.value,
+            lamport = lamport, epoch = 0, ttl = 1,
+            body = Json.encodeToJsonElement(ListItemAckBody.serializer(), ack),
+        )
+}

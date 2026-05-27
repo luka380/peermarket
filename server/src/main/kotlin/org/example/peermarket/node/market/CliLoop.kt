@@ -28,7 +28,7 @@ class CliLoop(
             is Command.ListItem  -> service.listItem(cmd.name, cmd.qty)
             is Command.Search    -> service.search(cmd.name)
             is Command.Subscribe -> service.subscribe(NodeId("${cmd.host}:${cmd.port}"))
-            is Command.Buy       -> System.err.println("[NODE-BOOT] buy is not yet implemented")
+            is Command.Buy       -> service.buy(org.example.peermarket.shared.id.ItemId(cmd.itemId), cmd.qty)
             is Command.Stop      -> service.stop()
             is Command.Unknown   -> System.err.println("[NODE-BOOT] bad input: ${cmd.reason}")
         }

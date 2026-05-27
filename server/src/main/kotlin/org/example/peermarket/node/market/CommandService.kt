@@ -54,6 +54,9 @@ class CommandService(
     val subscribeOriginator = SubscribeOriginator(selfId, outbound, clock, selfHost, selfPort)
     val subscribeResponder = SubscribeResponder(subs)
 
+    val lockResponder = org.example.peermarket.node.mutex.LockResponder(selfId, store, outbound)
+    val buyOriginator = org.example.peermarket.node.mutex.BuyOriginator(selfId, membership, outbound, clock)
+
     suspend fun listItem(name: String, qty: Int): ListItemAckBody {
         val ack = listItemOriginator.publish(name, qty)
         if (ack.accepted) {
@@ -74,6 +77,10 @@ class CommandService(
     suspend fun subscribe(targetNodeId: NodeId) {
         subscribeOriginator.subscribe(targetNodeId)
     }
+
+    suspend fun buy(itemId: org.example.peermarket.shared.id.ItemId, qty: Int):
+        org.example.peermarket.node.mutex.BuyOutcome =
+            buyOriginator.buy(itemId, qty)
 
     suspend fun stop() { onStop() }
 
@@ -103,6 +110,18 @@ class CommandService(
             }
             MarketFrameType.SUB_NOTIFY -> {
                 subscribeResponder.handleNotify(envelope)
+                return true
+            }
+            org.example.peermarket.shared.proto.MutexFrameType.LOCK_REQUEST -> {
+                scope.launch { lockResponder.handleLockRequest(envelope, from) }
+                return true
+            }
+            org.example.peermarket.shared.proto.MutexFrameType.BUY_COMMIT -> {
+                scope.launch { lockResponder.handleBuyCommit(envelope, from) }
+                return true
+            }
+            org.example.peermarket.shared.proto.MutexFrameType.LOCK_REPLY -> {
+                buyOriginator.handleLockReply(envelope)
                 return true
             }
         }

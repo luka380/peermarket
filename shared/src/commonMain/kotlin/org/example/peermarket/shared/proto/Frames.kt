@@ -174,3 +174,40 @@ data class BuyCommitBody(
     val newEpoch: Long,
     val newLamport: Long,
 ) : Body
+
+object ControlFrameType {
+    const val ATTACH               = "ATTACH"
+    const val SNAPSHOT             = "SNAPSHOT"
+    const val EVENT                = "EVENT"
+    const val CMD_LIST_ITEM        = "CMD_LIST_ITEM"
+    const val CMD_SEARCH           = "CMD_SEARCH"
+    const val CMD_SUBSCRIBE        = "CMD_SUBSCRIBE"
+    const val CMD_BUY              = "CMD_BUY"
+    const val CMD_STOP             = "CMD_STOP"
+    const val SET_SIMULATED_LATENCY = "SET_SIMULATED_LATENCY"
+    const val KILL                 = "KILL"
+}
+
+@Serializable
+data class ControlPeerView(
+    val nodeId: String, val host: String, val port: Int,
+    val ringKey: ULong, val rttMs: Int, val simulatedMs: Int,
+)
+
+@Serializable
+data class SnapshotBody(
+    val selfNodeId: String, val selfHost: String, val selfPort: Int,
+    val neighbors: List<ControlPeerView>,
+    val items: Int,
+) : Body
+
+@Serializable
+data class EventBody(val line: String) : Body
+
+@Serializable data class CmdListItemBody(val name: String, val qty: Int) : Body
+@Serializable data class CmdSearchBody(val name: String) : Body
+@Serializable data class CmdSubscribeBody(val host: String, val port: Int) : Body
+@Serializable data class CmdBuyBody(val itemId: String, val qty: Int) : Body
+
+@Serializable
+data class SetSimulatedLatencyBody(val peerKey: String, val latencyMs: Int) : Body

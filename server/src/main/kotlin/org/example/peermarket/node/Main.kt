@@ -262,6 +262,26 @@ fun main(args: Array<String>) = runBlocking {
     )
     commandServiceRef[0] = commandService
 
+    // ---- Control channel for the GUI ----
+    org.example.peermarket.node.control.ControlSink.install()
+    val controlServer = org.example.peermarket.node.control.ControlServer(
+        listenPort = cfg.controlPort,
+        service = commandService,
+        finger = finger,
+        store = itemStore,
+        shaper = shaper,
+        onKill = {
+            MarketLogger.boot("control: KILL — exiting")
+            runCatching { links.closeAll() }
+            runCatching { peerClient.close() }
+            runCatching { server.stop() }
+            runCatching { mdns.stop() }
+            kotlin.system.exitProcess(0)
+            error("unreachable")
+        },
+    )
+    controlServer.start()
+
     val discovery = DiscoveryFacade(cfg, mdns, BootstrapClient(cfg.bootstrap.host, cfg.bootstrap.port))
     discovery.registerWithBootstrap(selfId.value, bestSelfHost(), cfg.listenPort)
 

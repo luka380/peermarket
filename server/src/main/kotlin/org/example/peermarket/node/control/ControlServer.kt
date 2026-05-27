@@ -1,0 +1,156 @@
+package org.example.peermarket.node.control
+
+import io.ktor.serialization.kotlinx.json.json
+import io.ktor.server.application.install
+import io.ktor.server.engine.EmbeddedServer
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.netty.Netty
+import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.server.routing.routing
+import io.ktor.server.websocket.WebSockets
+import io.ktor.server.websocket.pingPeriod
+import io.ktor.server.websocket.timeout
+import io.ktor.server.websocket.webSocket
+import io.ktor.websocket.Frame
+import io.ktor.websocket.readText
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.consumeEach
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
+import org.example.peermarket.node.log.MarketLogger
+import org.example.peermarket.node.market.CommandService
+import org.example.peermarket.node.shard.ItemStore
+import org.example.peermarket.node.topology.FingerTable
+import org.example.peermarket.node.transport.LatencyShaper
+import org.example.peermarket.shared.id.ItemId
+import org.example.peermarket.shared.id.NodeId
+import org.example.peermarket.shared.id.UuidV7
+import org.example.peermarket.shared.proto.CmdBuyBody
+import org.example.peermarket.shared.proto.CmdListItemBody
+import org.example.peermarket.shared.proto.CmdSearchBody
+import org.example.peermarket.shared.proto.CmdSubscribeBody
+import org.example.peermarket.shared.proto.ControlFrameType
+import org.example.peermarket.shared.proto.ControlPeerView
+import org.example.peermarket.shared.proto.Envelope
+import org.example.peermarket.shared.proto.EnvelopeJson
+import org.example.peermarket.shared.proto.EventBody
+import org.example.peermarket.shared.proto.SetSimulatedLatencyBody
+import org.example.peermarket.shared.proto.SnapshotBody
+import kotlin.time.Duration.Companion.seconds
+
+class ControlServer(
+    private val listenPort: Int,
+    private val service: CommandService,
+    private val finger: FingerTable,
+    private val store: ItemStore,
+    private val shaper: LatencyShaper,
+    private val onKill: suspend () -> Nothing,
+) {
+    private var engine: EmbeddedServer<*, *>? = null
+    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+
+    fun start() {
+        engine = embeddedServer(Netty, port = listenPort, host = "0.0.0.0") {
+            install(WebSockets) {
+                pingPeriod = 15.seconds
+                timeout = 60.seconds
+            }
+            install(ContentNegotiation) { json() }
+            routing {
+                webSocket("/control") {
+                    // 1. Push the initial snapshot.
+                    send(Frame.Text(EnvelopeJson.encode(buildSnapshot())))
+                    // 2. Subscribe to the log sink and pump events.
+                    val ch = ControlSink.subscribe()
+                    val pumpJob = scope.launch {
+                        ch.consumeEach { line ->
+                            try {
+                                send(Frame.Text(EnvelopeJson.encode(buildEvent(line))))
+                            } catch (_: Throwable) { /* session closed */ }
+                        }
+                    }
+                    // 3. Read inbound frames until the session closes.
+                    try {
+                        incoming.consumeEach { frame ->
+                            if (frame is Frame.Text) handle(EnvelopeJson.decode(frame.readText()))
+                        }
+                    } finally {
+                        pumpJob.cancel()
+                        ControlSink.unsubscribe(ch)
+                    }
+                }
+            }
+        }.also { it.start(wait = false) }
+    }
+
+    fun stop() {
+        engine?.stop(gracePeriodMillis = 200, timeoutMillis = 1_000)
+        engine = null
+    }
+
+    private fun buildSnapshot(): Envelope {
+        val neighbors = finger.neighbors().map {
+            ControlPeerView(
+                nodeId = it.nodeId.value, host = it.host, port = it.port,
+                ringKey = it.ringKey, rttMs = 0,
+                simulatedMs = shaper.baseLatencyMs("${it.host}:${it.port}"),
+            )
+        }
+        val body = SnapshotBody(
+            selfNodeId = service.selfId.value,
+            selfHost = service.selfHost,
+            selfPort = service.selfPort,
+            neighbors = neighbors,
+            items = store.snapshot().size,
+        )
+        return Envelope(
+            type = ControlFrameType.SNAPSHOT,
+            msgId = UuidV7.newString(),
+            from = service.selfId.value, to = "gui",
+            lamport = 0, epoch = 0, ttl = 1,
+            body = Json.encodeToJsonElement(SnapshotBody.serializer(), body),
+        )
+    }
+
+    private fun buildEvent(line: String): Envelope = Envelope(
+        type = ControlFrameType.EVENT,
+        msgId = UuidV7.newString(),
+        from = service.selfId.value, to = "gui",
+        lamport = 0, epoch = 0, ttl = 1,
+        body = Json.encodeToJsonElement(EventBody.serializer(), EventBody(line)),
+    )
+
+    private suspend fun handle(env: Envelope) {
+        when (env.type) {
+            ControlFrameType.CMD_LIST_ITEM -> {
+                val b = Json.decodeFromJsonElement(CmdListItemBody.serializer(), env.body)
+                service.listItem(b.name, b.qty)
+            }
+            ControlFrameType.CMD_SEARCH -> {
+                val b = Json.decodeFromJsonElement(CmdSearchBody.serializer(), env.body)
+                service.search(b.name)
+            }
+            ControlFrameType.CMD_SUBSCRIBE -> {
+                val b = Json.decodeFromJsonElement(CmdSubscribeBody.serializer(), env.body)
+                service.subscribe(NodeId("${b.host}:${b.port}"))
+            }
+            ControlFrameType.CMD_BUY -> {
+                val b = Json.decodeFromJsonElement(CmdBuyBody.serializer(), env.body)
+                service.buy(ItemId(b.itemId), b.qty)
+            }
+            ControlFrameType.CMD_STOP, ControlFrameType.KILL -> {
+                MarketLogger.boot("control: shutdown requested")
+                onKill()
+            }
+            ControlFrameType.SET_SIMULATED_LATENCY -> {
+                val b = Json.decodeFromJsonElement(SetSimulatedLatencyBody.serializer(), env.body)
+                shaper.override(b.peerKey, b.latencyMs)
+            }
+            ControlFrameType.ATTACH -> {
+                // Already pushed a snapshot at open; nothing to do.
+            }
+        }
+    }
+}

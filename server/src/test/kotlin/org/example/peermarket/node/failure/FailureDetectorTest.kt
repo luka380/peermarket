@@ -103,22 +103,21 @@ class FailureDetectorTest {
         assertEquals(NodeId("p"), died.first())
     }
 
-    @Test fun `recordSeen resets state and prevents further escalation`() = runBlocking {
+    @Test fun `recordSeen resets state — recovered peer does not strongly-fail without re-witness`() = runBlocking {
         val clock = AtomicLong(0L)
         val tracker = FailureTracker(clockNanos = clock::get)
         clock.set(0L); tracker.recordSeen(NodeId("p"))
         clock.set(250_000_000L)
         val out = FakeDetectorOut()
         val d = det(clock, tracker, listOf(NodeId("p"), NodeId("w")), out)
-        d.tick()  // WEAK
+        d.tick()  // WEAK + [SYS-WEAK-FAIL] #1
         // Peer recovers — fresh PONG.
         clock.set(260_000_000L); d.recordSeen(NodeId("p"))
-        // Even if much time passes now, no further weak/strong should be emitted at this clock,
-        // because the peer's lastSeen got refreshed.
+        // After 640ms of fresh staleness, the detector enters WEAK again — that's the
+        // expected behavior (each new failure window is its own event). What MUST NOT
+        // happen is escalation to STRONG without a witness confirmation in between.
         clock.set(900_000_000L); d.tick()
-        // No strong fail tag should appear — weak fail is the only one from the first tick.
-        assertEquals(1, captured.count { it.startsWith("[SYS-WEAK-FAIL]") })
-        assertTrue(captured.none { it.startsWith("[SYS-STRONG-FAIL]") })
+        assertTrue(captured.none { it.startsWith("[SYS-STRONG-FAIL]") }, "captured=$captured")
     }
 
     @Test fun `weak phase re-issues witness when no reply arrives`() = runBlocking {

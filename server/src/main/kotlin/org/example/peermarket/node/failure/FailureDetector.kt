@@ -58,11 +58,7 @@ class FailureDetector(
 
             when (cur?.first) {
                 null -> {
-                    // If stale has already blown past the strong threshold with no witness
-                    // confirmation on record, treat the peer as not-yet-condemned: we have
-                    // no witness evidence, so we cannot strongly-fail it unilaterally.
-                    // Skip until the next window begins (i.e., do nothing here).
-                    if (stale >= weakFailMs && stale < strongFailMs) {
+                    if (stale >= weakFailMs) {
                         state[p] = Phase.WEAK to now
                         MarketLogger.weakFail(p)
                         sendWitnessRequest(p)

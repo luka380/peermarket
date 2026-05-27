@@ -137,3 +137,40 @@ data class WitnessReplyBody(
     val ok: Boolean,
     val staleMs: Long,
 ) : Body
+
+object MutexFrameType {
+    const val LOCK_REQUEST = "LOCK_REQUEST"
+    const val LOCK_REPLY   = "LOCK_REPLY"
+    const val BUY_COMMIT   = "BUY_COMMIT"
+}
+
+@Serializable
+data class LockRequestBody(
+    val itemId: String,
+    val buyerId: String,
+    val requestTs: Long,
+    val requestedQty: Int,
+) : Body
+
+@Serializable
+data class LockReplyBody(
+    val itemId: String,
+    val buyerId: String,
+    val requestTs: Long,
+    val currentQty: Int,
+    val itemEpoch: Long,
+    val itemLamport: Long,
+    val itemName: String,
+    val itemOwnerId: String,
+) : Body
+
+@Serializable
+data class BuyCommitBody(
+    val itemId: String,
+    val buyerId: String,
+    val requestTs: Long,
+    val accepted: Boolean,
+    val newQty: Int,
+    val newEpoch: Long,
+    val newLamport: Long,
+) : Body

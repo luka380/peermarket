@@ -30,6 +30,11 @@ class ItemStore {
             if (prev == null || item.versionGreaterThan(prev)) item else prev
         }!!
 
+    /** Unconditionally overwrites the stored item, bypassing version checks. */
+    fun forceUpsert(item: StoredItem) {
+        items[item.id] = item
+    }
+
     fun get(id: ItemId): StoredItem? = items[id]
 
     fun snapshot(): List<StoredItem> = items.values.toList()

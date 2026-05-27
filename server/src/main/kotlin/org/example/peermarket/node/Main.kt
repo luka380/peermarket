@@ -24,12 +24,20 @@ import org.example.peermarket.node.transport.LinkManager
 import org.example.peermarket.node.transport.PeerAddress
 import org.example.peermarket.node.transport.PeerClient
 import org.example.peermarket.node.transport.PeerServer
+import org.example.peermarket.node.failure.FailureDetector
+import org.example.peermarket.node.failure.FailureTracker
+import org.example.peermarket.node.failure.WitnessResponder
+import org.example.peermarket.node.shard.Gossip
 import org.example.peermarket.node.shard.InitialAssignment
 import org.example.peermarket.node.shard.ItemStore
+import org.example.peermarket.node.shard.MembershipUpdater
 import org.example.peermarket.node.shard.ReadRepair
+import org.example.peermarket.node.shard.Recruiter
 import org.example.peermarket.node.shard.Replication
 import org.example.peermarket.node.shard.ShardManager
 import org.example.peermarket.node.shard.ShardMembershipStore
+import org.example.peermarket.node.shard.TakeoverEmitter
+import org.example.peermarket.shared.proto.FailureFrameType
 import org.example.peermarket.shared.id.NodeId
 import org.example.peermarket.shared.id.UuidV7
 import org.example.peermarket.shared.proto.Envelope
@@ -105,6 +113,58 @@ fun main(args: Array<String>) = runBlocking {
         readRepair = readRepair,
     )
 
+    // ---- Failure detection ----
+    val failureTracker = FailureTracker()
+    val takeoverEmitter = TakeoverEmitter(selfId, itemStore)
+    val witnessResponder = WitnessResponder(
+        selfId = selfId,
+        tracker = failureTracker,
+        outbound = outboundAdapter,
+        weakFailMs = cfg.weakFailMs,
+    )
+    val failureDetector = FailureDetector(
+        selfId = selfId,
+        tracker = failureTracker,
+        outbound = outboundAdapter,
+        peers = { finger.neighbors().map { it.nodeId } },
+        weakFailMs = cfg.weakFailMs,
+        strongFailMs = cfg.strongFailMs,
+        onStrongFail = { deadNode ->
+            val prev = membershipStore.snapshot()
+            val ts = clock.tick()
+            val next = MembershipUpdater.withoutNode(prev, deadNode, lamportNow = ts)
+            membershipStore.merge(next)
+            takeoverEmitter.emit(prev, next, deadNode)
+
+            // Recruit a replacement from survivors.
+            val survivors = (finger.neighbors().map { it.nodeId } + selfId).filter { it != deadNode }
+            val refilled = Recruiter.refill(
+                snapshot = membershipStore.snapshot(),
+                knownNodes = survivors,
+                targetReplicas = cfg.shardReplicas,
+                lamportNow = clock.tick(),
+            )
+            membershipStore.merge(refilled)
+
+            finger.remove(deadNode)
+
+            // Gossip the updated membership.
+            val gossipBody = Gossip.encodeFull(membershipStore, selfId)
+            for (p in finger.neighbors()) {
+                outboundAdapter.send(
+                    p.nodeId,
+                    Gossip.envelopeFor(
+                        selfId = selfId,
+                        toNodeId = p.nodeId,
+                        body = gossipBody,
+                        lamport = clock.tick(),
+                        epoch = membershipStore.snapshot().epoch,
+                    ),
+                )
+            }
+        },
+    )
+
     // Forward-declared via array so the PeerServer lambda can close over it;
     // assigned below after server + mdns are both constructed.
     val commandServiceRef = arrayOfNulls<CommandService>(1)
@@ -121,6 +181,7 @@ fun main(args: Array<String>) = runBlocking {
                 )
                 neighbors.observe(incoming)
                 clock.observe(env.lamport)
+                failureDetector.recordSeen(NodeId(env.from))
                 val w = WelcomeBody(
                     nodeId = selfId.value,
                     listenHost = bestSelfHost(),
@@ -144,6 +205,7 @@ fun main(args: Array<String>) = runBlocking {
             }
             FrameType.PING -> {
                 clock.observe(env.lamport)
+                failureDetector.recordSeen(NodeId(env.from))
                 reply(
                     Envelope(
                         type = FrameType.PONG,
@@ -159,11 +221,18 @@ fun main(args: Array<String>) = runBlocking {
             }
             else -> {
                 val from = NodeId(env.from)
-                val cs = commandServiceRef[0]
-                when {
-                    cs != null && cs.handleInbound(env, from) -> {} // consumed
-                    shardManager.handle(env, replyTo = from) -> {} // consumed
-                    else -> handleInbound(env, clock, neighbors)
+                failureDetector.recordSeen(from)
+                when (env.type) {
+                    FailureFrameType.WITNESS_REQUEST -> witnessResponder.handle(env, from)
+                    FailureFrameType.WITNESS_REPLY   -> failureDetector.handleWitnessReply(env)
+                    else -> {
+                        val cs = commandServiceRef[0]
+                        when {
+                            cs != null && cs.handleInbound(env, from) -> {} // consumed
+                            shardManager.handle(env, replyTo = from) -> {} // consumed
+                            else -> handleInbound(env, clock, neighbors)
+                        }
+                    }
                 }
             }
         }
@@ -231,6 +300,7 @@ fun main(args: Array<String>) = runBlocking {
         currentLamport = { clock.now() },
         currentEpoch = { 0L },
     ).start()
+    failureDetector.start(scope)
 
     // ---- CLI loop ----
     CliLoop(commandService, scope).start()

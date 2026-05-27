@@ -13,6 +13,8 @@ import org.example.peermarket.node.discovery.BootstrapServer
 import org.example.peermarket.node.discovery.DiscoveryFacade
 import org.example.peermarket.node.discovery.MdnsDiscovery
 import org.example.peermarket.node.log.MarketLogger
+import org.example.peermarket.node.market.CliLoop
+import org.example.peermarket.node.market.CommandService
 import org.example.peermarket.node.topology.FingerTable
 import org.example.peermarket.node.topology.NeighborManager
 import org.example.peermarket.node.topology.RingKey
@@ -103,6 +105,10 @@ fun main(args: Array<String>) = runBlocking {
         readRepair = readRepair,
     )
 
+    // Forward-declared via array so the PeerServer lambda can close over it;
+    // assigned below after server + mdns are both constructed.
+    val commandServiceRef = arrayOfNulls<CommandService>(1)
+
     val server = PeerServer(listenPort = cfg.listenPort) { env, reply ->
         when (env.type) {
             FrameType.HELLO -> {
@@ -152,8 +158,12 @@ fun main(args: Array<String>) = runBlocking {
                 )
             }
             else -> {
-                if (!shardManager.handle(env, replyTo = NodeId(env.from))) {
-                    handleInbound(env, clock, neighbors)
+                val from = NodeId(env.from)
+                val cs = commandServiceRef[0]
+                when {
+                    cs != null && cs.handleInbound(env, from) -> {} // consumed
+                    shardManager.handle(env, replyTo = from) -> {} // consumed
+                    else -> handleInbound(env, clock, neighbors)
                 }
             }
         }
@@ -161,6 +171,28 @@ fun main(args: Array<String>) = runBlocking {
     server.start()
 
     val mdns = MdnsDiscovery().also { it.start(); it.advertise(selfId.value, cfg.listenPort) }
+
+    // ---- Market commands ----
+    val commandService = CommandService(
+        selfId = selfId,
+        selfHost = bestSelfHost(),
+        selfPort = cfg.listenPort,
+        membership = membershipStore,
+        store = itemStore,
+        outbound = outboundAdapter,
+        clock = clock,
+        onStop = {
+            MarketLogger.boot("stop received, shutting down")
+            runCatching { links.closeAll() }
+            runCatching { peerClient.close() }
+            runCatching { server.stop() }
+            runCatching { mdns.stop() }
+            kotlin.system.exitProcess(0)
+            error("unreachable")
+        },
+    )
+    commandServiceRef[0] = commandService
+
     val discovery = DiscoveryFacade(cfg, mdns, BootstrapClient(cfg.bootstrap.host, cfg.bootstrap.port))
     discovery.registerWithBootstrap(selfId.value, bestSelfHost(), cfg.listenPort)
 
@@ -199,6 +231,9 @@ fun main(args: Array<String>) = runBlocking {
         currentLamport = { clock.now() },
         currentEpoch = { 0L },
     ).start()
+
+    // ---- CLI loop ----
+    CliLoop(commandService, scope).start()
 
     awaitShutdown()
 }

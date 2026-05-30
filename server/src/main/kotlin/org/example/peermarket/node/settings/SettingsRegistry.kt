@@ -13,6 +13,8 @@ import java.util.concurrent.atomic.AtomicReference
  * All getters return live values so the components that read them (failure
  * detector, neighbor cap, latency shaper, discovery providers) observe
  * changes without a restart. Structural keys are rejected by [set].
+ * Note: snapshot() reads each field atomically but is not a single-instant
+ * transactional view across all fields — it's a best-effort coherent map.
  */
 class SettingsRegistry(initial: NodeConfig) {
 
@@ -29,6 +31,7 @@ class SettingsRegistry(initial: NodeConfig) {
     private val providers = AtomicReference(initial.discovery.providers)
     private val staticPeers = AtomicReference(initial.discovery.staticPeers)
     @Volatile private var mdnsOn = initial.mdns.enabled
+    // -1 encodes the null/"auto" case; AtomicInteger cannot hold null.
     private val maxNeighbors = AtomicInteger(initial.maxNeighbors ?: -1)
 
     private val listeners = CopyOnWriteArrayList<(Map<String, String>) -> Unit>()
@@ -43,7 +46,8 @@ class SettingsRegistry(initial: NodeConfig) {
     fun providers(): Set<String> = providers.get()
     fun staticPeers(): List<String> = staticPeers.get()
     fun mdnsEnabled(): Boolean = mdnsOn
-    /** null => auto (caller computes a default). */
+    /** Live neighbor cap, or null = auto (caller computes a default).
+     *  A stored value <= 0 (including an explicit "0") is treated as auto. */
     fun maxNeighbors(): Int? = maxNeighbors.get().takeIf { it > 0 }
 
     fun onChange(listener: (Map<String, String>) -> Unit) { listeners += listener }

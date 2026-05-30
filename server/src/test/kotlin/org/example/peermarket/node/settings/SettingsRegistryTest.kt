@@ -66,6 +66,6 @@ class SettingsRegistryTest {
         val snap = r.snapshot()
         assertEquals("750", snap["latency.linkHardMs"])
         assertEquals("4000", snap["failure.weakFailMs"])
-        assertEquals("mdns,bootstrap", snap["discovery.providers"])
+        assertEquals(setOf("mdns", "bootstrap"), snap["discovery.providers"]!!.split(",").toSet())
     }
 }

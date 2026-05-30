@@ -1,7 +1,7 @@
 package org.example.peermarket.node.market
 
 sealed interface Command {
-    data class ListItem(val name: String, val qty: Int) : Command
+    data class ListItem(val itemId: String?, val name: String, val qty: Int) : Command
     data class Search(val name: String) : Command
     data class Subscribe(val host: String, val port: Int) : Command
     data class Buy(val itemId: String, val qty: Int) : Command
@@ -33,9 +33,12 @@ object CommandParser {
 
     private fun parseListItem(args: List<String>, line: String): Command =
         when (args.size) {
-            2 -> args[1].toIntOrNull()?.let { Command.ListItem(args[0], it) }
+            // <name> <qty> — id auto-generated (convenience form)
+            2 -> args[1].toIntOrNull()?.let { Command.ListItem(itemId = null, name = args[0], qty = it) }
                     ?: Command.Unknown(line, "qty must be int")
-            3 -> args[2].toIntOrNull()?.let { Command.ListItem(args[1], it) }
+            // <item_id> <name> <qty> — caller-chosen id, so a pre-written input
+            // file can reference it later in `buy <item_id>`.
+            3 -> args[2].toIntOrNull()?.let { Command.ListItem(itemId = args[0], name = args[1], qty = it) }
                     ?: Command.Unknown(line, "qty must be int")
             else -> Command.Unknown(line, "list_item expects [item_id] <name> <qty>")
         }

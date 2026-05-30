@@ -30,7 +30,7 @@ class CliLoop(
 
     private fun handle(line: String) {
         when (val cmd = CommandParser.parse(line)) {
-            is Command.ListItem  -> queue.submit { service.listItem(cmd.name, cmd.qty) }
+            is Command.ListItem  -> queue.submit { service.listItem(cmd.name, cmd.qty, cmd.itemId) }
             is Command.Search    -> queue.submit { service.search(cmd.name) }
             is Command.Subscribe -> queue.submit { service.subscribe(NodeId("${cmd.host}:${cmd.port}")) }
             is Command.Buy       -> queue.submit { service.buy(ItemId(cmd.itemId), cmd.qty) }

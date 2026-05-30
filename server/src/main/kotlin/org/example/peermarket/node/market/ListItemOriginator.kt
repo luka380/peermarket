@@ -24,9 +24,11 @@ class ListItemOriginator(
     private val ackTimeoutMs: Long = 5_000L,
 ) {
 
-    /** Returns the ack body. Emits [MARKET-LIST] if accepted. */
-    suspend fun publish(name: String, qty: Int): ListItemAckBody {
-        val itemId = UuidV7.newString()
+    /** Returns the ack body. Emits [MARKET-LIST] if accepted.
+     *  [explicitId], when non-null/non-blank, is used verbatim as the item id so a
+     *  caller (or a pre-written input file) can choose ids; otherwise one is minted. */
+    suspend fun publish(name: String, qty: Int, explicitId: String? = null): ListItemAckBody {
+        val itemId = explicitId?.takeIf { it.isNotBlank() } ?: UuidV7.newString()
         val ts = clock.tick()
         val shard = shardOf(ItemId(itemId))
         val primary = membership.snapshot().primaryOf(shard)

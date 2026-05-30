@@ -15,7 +15,11 @@ class CommandTest {
     }
 
     @Test fun `parses list_item name+qty`() {
-        assertEquals(Command.ListItem("Telefon", 3), CommandParser.parse("list_item Telefon 3"))
+        assertEquals(Command.ListItem(null, "Telefon", 3), CommandParser.parse("list_item Telefon 3"))
+    }
+
+    @Test fun `parses list_item with explicit item_id`() {
+        assertEquals(Command.ListItem("item-42", "Telefon", 3), CommandParser.parse("list_item item-42 Telefon 3"))
     }
 
     @Test fun `parses search`() {

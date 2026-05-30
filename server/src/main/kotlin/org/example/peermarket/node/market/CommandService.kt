@@ -66,8 +66,8 @@ class CommandService(
     val lockResponder = org.example.peermarket.node.mutex.LockResponder(selfId, store, outbound)
     val buyOriginator = org.example.peermarket.node.mutex.BuyOriginator(selfId, membership, outbound, clock)
 
-    suspend fun listItem(name: String, qty: Int): ListItemAckBody {
-        val ack = listItemOriginator.publish(name, qty)
+    suspend fun listItem(name: String, qty: Int, itemId: String? = null): ListItemAckBody {
+        val ack = listItemOriginator.publish(name, qty, itemId)
         if (ack.accepted) {
             scope.launch { notifier.notifyListed(ItemId(ack.itemId)) }
         }

@@ -65,8 +65,11 @@ class ControlServer(
     /** Per-session pushers; a registry onChange fans SETTINGS_SNAPSHOT to each. */
     private val settingsPushers = CopyOnWriteArrayList<suspend () -> Unit>()
 
+    /** Unsubscribe handle returned by [SettingsRegistry.onChange]; cleared in [stop]. */
+    private var settingsSub: (() -> Unit)? = null
+
     fun start() {
-        settings.onChange {
+        settingsSub = settings.onChange {
             settingsPushers.forEach { push -> scope.launch { runCatching { push() } } }
         }
         engine = embeddedServer(Netty, port = listenPort, host = "0.0.0.0") {
@@ -112,6 +115,8 @@ class ControlServer(
     }
 
     fun stop() {
+        settingsSub?.invoke()
+        settingsSub = null
         engine?.stop(gracePeriodMillis = 200, timeoutMillis = 1_000)
         engine = null
     }
@@ -174,6 +179,9 @@ class ControlServer(
                 MarketLogger.boot("control: shutdown requested")
                 onKill()
             }
+            // Observer-only control; shaper.override is concurrent-safe (ConcurrentHashMap)
+            // and intentionally bypasses the command queue so latency tuning isn't
+            // serialized behind market commands.
             ControlFrameType.SET_SIMULATED_LATENCY -> {
                 val b = Json.decodeFromJsonElement(SetSimulatedLatencyBody.serializer(), env.body)
                 shaper.override(b.peerKey, b.latencyMs)

@@ -50,7 +50,11 @@ class SettingsRegistry(initial: NodeConfig) {
      *  A stored value <= 0 (including an explicit "0") is treated as auto. */
     fun maxNeighbors(): Int? = maxNeighbors.get().takeIf { it > 0 }
 
-    fun onChange(listener: (Map<String, String>) -> Unit) { listeners += listener }
+    /** Registers a change listener. Returns a handle that removes it when invoked. */
+    fun onChange(listener: (Map<String, String>) -> Unit): () -> Unit {
+        listeners += listener
+        return { listeners -= listener }
+    }
 
     fun snapshot(): Map<String, String> = linkedMapOf(
         "latency.simulateEnabled" to simulateEnabled.toString(),

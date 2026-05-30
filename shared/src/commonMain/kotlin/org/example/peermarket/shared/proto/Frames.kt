@@ -213,6 +213,9 @@ object ControlFrameType {
     const val CMD_BUY              = "CMD_BUY"
     const val CMD_STOP             = "CMD_STOP"
     const val SET_SIMULATED_LATENCY = "SET_SIMULATED_LATENCY"
+    const val SET_SETTING          = "SET_SETTING"
+    const val GET_SETTINGS         = "GET_SETTINGS"
+    const val SETTINGS_SNAPSHOT    = "SETTINGS_SNAPSHOT"
     const val KILL                 = "KILL"
 }
 
@@ -245,3 +248,6 @@ data class EventBody(val line: String) : Body
 
 @Serializable
 data class SetSimulatedLatencyBody(val peerKey: String, val latencyMs: Int) : Body
+
+@Serializable data class SetSettingBody(val key: String, val value: String) : Body
+@Serializable data class SettingsSnapshotBody(val settings: Map<String, String>) : Body

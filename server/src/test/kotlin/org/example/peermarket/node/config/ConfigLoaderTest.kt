@@ -88,6 +88,53 @@ class ConfigLoaderTest {
         check("LISTEN_PORT" in ex.message!!)
     }
 
+    @Test
+    fun parses_discovery_providers_and_static_peers() {
+        val cfg = ConfigLoader.fromMap(
+            mapOf(
+                "LISTEN_PORT" to "7100",
+                "CONTROL_PORT" to "7901",
+                "BOOTSTRAP_HOST" to "127.0.0.1",
+                "BOOTSTRAP_PORT" to "7000",
+                "WEAK_FAIL_MS" to "4000",
+                "STRONG_FAIL_MS" to "10000",
+                "SHARD_REPLICAS" to "3",
+                "SHARD_COUNT" to "64",
+                "MDNS_ENABLED" to "true",
+                "MDNS_TIMEOUT_MS" to "1500",
+                "LATENCY_SIMULATE_ENABLED" to "true",
+                "LATENCY_BASE_MS_MIN" to "20",
+                "LATENCY_BASE_MS_MAX" to "80",
+                "LATENCY_JITTER_MS" to "20",
+                "LATENCY_LINK_SOFT_MS" to "250",
+                "LATENCY_LINK_HARD_MS" to "750",
+                "DISCOVERY_PROVIDERS" to "static,mdns",
+                "STATIC_PEERS" to "127.0.0.1:7200, 127.0.0.1:7300",
+            )
+        )
+        assertEquals(setOf("static", "mdns"), cfg.discovery.providers)
+        assertEquals(listOf("127.0.0.1:7200", "127.0.0.1:7300"), cfg.discovery.staticPeers)
+    }
+
+    @Test
+    fun discovery_defaults_to_mdns_and_bootstrap() {
+        val cfg = ConfigLoader.fromMap(
+            mapOf(
+                "LISTEN_PORT" to "7100", "CONTROL_PORT" to "7901",
+                "BOOTSTRAP_HOST" to "127.0.0.1", "BOOTSTRAP_PORT" to "7000",
+                "WEAK_FAIL_MS" to "4000", "STRONG_FAIL_MS" to "10000",
+                "SHARD_REPLICAS" to "3", "SHARD_COUNT" to "64",
+                "MDNS_ENABLED" to "true", "MDNS_TIMEOUT_MS" to "1500",
+                "LATENCY_SIMULATE_ENABLED" to "true",
+                "LATENCY_BASE_MS_MIN" to "20", "LATENCY_BASE_MS_MAX" to "80",
+                "LATENCY_JITTER_MS" to "20", "LATENCY_LINK_SOFT_MS" to "250",
+                "LATENCY_LINK_HARD_MS" to "750",
+            )
+        )
+        assertEquals(setOf("mdns", "bootstrap"), cfg.discovery.providers)
+        assertEquals(emptyList<String>(), cfg.discovery.staticPeers)
+    }
+
     private fun codeDefaultsForTest() = mapOf(
         "CONTROL_PORT"             to "7901",
         "WEAK_FAIL_MS"             to "4000",

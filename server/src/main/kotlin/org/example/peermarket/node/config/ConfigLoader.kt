@@ -18,6 +18,7 @@ object ConfigLoader {
         "LATENCY_JITTER_MS"          to "20",
         "LATENCY_LINK_SOFT_MS"       to "250",
         "LATENCY_LINK_HARD_MS"       to "750",
+        "DISCOVERY_PROVIDERS"        to "mdns,bootstrap",
     )
 
     fun load(envFile: Path? = null, processEnv: Map<String, String> = emptyMap()): NodeConfig {
@@ -60,14 +61,25 @@ object ConfigLoader {
                 linkHardMs      = req("LATENCY_LINK_HARD_MS").toInt(),
             ),
             clusterSecret  = opt("CLUSTER_SECRET"),
+            discovery      = NodeConfig.Discovery(
+                providers   = csvSet(map["DISCOVERY_PROVIDERS"] ?: "mdns,bootstrap"),
+                staticPeers = csvList(map["STATIC_PEERS"]),
+            ),
         )
     }
+
+    private fun csvSet(s: String): Set<String> =
+        s.split(",").map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+
+    private fun csvList(s: String?): List<String> =
+        s?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList()
 
     private fun relevant(env: Map<String, String>): Map<String, String> {
         val keys = codeDefaults.keys + setOf(
             "NODE_ID", "LISTEN_PORT", "BOOTSTRAP_HOST", "BOOTSTRAP_PORT",
             "MAX_NEIGHBORS", "CLUSTER_SECRET",
             "ADVERTISE_HOST", "ADVERTISE_CONTROL_HOST", "ADVERTISE_CONTROL_PORT",
+            "DISCOVERY_PROVIDERS", "STATIC_PEERS",
         )
         return env.filterKeys { it in keys }
     }

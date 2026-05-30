@@ -19,9 +19,11 @@ data class NodeConfig(
     val mdns: Mdns,
     val latency: Latency,
     val clusterSecret: String?,
+    val discovery: Discovery = Discovery(setOf("mdns", "bootstrap"), emptyList()),
 ) {
     data class Bootstrap(val host: String, val port: Int)
     data class Mdns(val enabled: Boolean, val timeoutMs: Long)
+    data class Discovery(val providers: Set<String>, val staticPeers: List<String>)
     data class Latency(
         val simulateEnabled: Boolean,
         val baseMsMin: Int,

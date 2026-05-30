@@ -11,7 +11,6 @@ import org.example.peermarket.node.config.ConfigLoader
 import org.example.peermarket.node.config.NodeConfig
 import org.example.peermarket.node.discovery.BootstrapClient
 import org.example.peermarket.node.discovery.BootstrapServer
-import org.example.peermarket.node.discovery.DiscoveryFacade
 import org.example.peermarket.node.discovery.MdnsDiscovery
 import org.example.peermarket.node.log.MarketLogger
 import org.example.peermarket.node.market.CliLoop
@@ -67,11 +66,13 @@ fun main(args: Array<String>) = runBlocking {
     val selfRingKey = RingKey.of(selfId)
     MarketLogger.boot("nodeId=${selfId.value} ringKey=$selfRingKey listen=${cfg.listenPort}")
 
+    val settings = org.example.peermarket.node.settings.SettingsRegistry(cfg)
+
     val clock = LamportClock()
     val shaper = LatencyShaper(
-        baseRange = { cfg.latency.baseMsMin..cfg.latency.baseMsMax },
-        jitter    = { cfg.latency.jitterMs },
-        enabled   = { cfg.latency.simulateEnabled },
+        baseRange = { settings.baseRange() },
+        jitter    = { settings.jitterMs() },
+        enabled   = { settings.simulateEnabled() },
     )
     val selfPeerHost = bestSelfHost()
     val selfControlHost = cfg.advertiseControlHost ?: selfPeerHost
@@ -85,12 +86,12 @@ fun main(args: Array<String>) = runBlocking {
         controlPort = selfControlPort,
     )
     val finger = FingerTable(self)
-    val maxNeighborsResolved =
+    val maxNeighborsAuto =
         cfg.maxNeighbors ?: defaultMaxNeighbors(estimatedSize = 8, replicas = cfg.shardReplicas)
     val neighbors = NeighborManager(
         selfId = selfId,
         table = finger,
-        maxNeighbors = { maxNeighborsResolved },
+        maxNeighbors = { settings.maxNeighbors() ?: maxNeighborsAuto },
     )
     // Latency blacklist: peerKey ("host:port") → wall-clock ms when the cooldown ends.
     // Populated by the eviction loop below; consulted by NeighborManager.acceptPeer
@@ -102,6 +103,8 @@ fun main(args: Array<String>) = runBlocking {
     }
 
     val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+    val commandQueue = org.example.peermarket.node.market.CommandQueue(scope)
+    val settingsController = org.example.peermarket.node.settings.SettingsController(settings)
     val peerClient = PeerClient()
     // Idempotency: same (msgId, from) seen via a different path → drop body.
     // recordSeen for failure detection still fires (the sender did transmit).
@@ -192,15 +195,15 @@ fun main(args: Array<String>) = runBlocking {
         selfId = selfId,
         tracker = failureTracker,
         outbound = outboundAdapter,
-        weakFailMs = { cfg.weakFailMs },
+        weakFailMs = { settings.weakFailMs() },
     )
     val failureDetector = FailureDetector(
         selfId = selfId,
         tracker = failureTracker,
         outbound = outboundAdapter,
         peers = { finger.neighbors().map { it.nodeId } },
-        weakFailMs = { cfg.weakFailMs },
-        strongFailMs = { cfg.strongFailMs },
+        weakFailMs = { settings.weakFailMs() },
+        strongFailMs = { settings.strongFailMs() },
         onStrongFail = { deadNode ->
             val prev = membershipStore.snapshot()
             val ts = clock.tick()
@@ -325,10 +328,29 @@ fun main(args: Array<String>) = runBlocking {
     }
     server.start()
 
-    val mdns = MdnsDiscovery().also {
-        it.start()
-        it.advertise(selfId.value, cfg.listenPort, controlPort = self.controlPort)
-    }
+    val mdns = MdnsDiscovery(
+        enabled = { "mdns" in settings.providers() && settings.mdnsEnabled() },
+        timeoutMs = { cfg.mdns.timeoutMs },
+    ).also { it.start() }
+
+    val discovery = org.example.peermarket.node.discovery.DiscoveryService(
+        listOf(
+            org.example.peermarket.node.discovery.StaticDiscovery(
+                enabled = { "static" in settings.providers() },
+                peers = { settings.staticPeers() },
+            ),
+            org.example.peermarket.node.discovery.BootstrapDiscovery(
+                enabled = { "bootstrap" in settings.providers() },
+                client = BootstrapClient(cfg.bootstrap.host, cfg.bootstrap.port),
+            ),
+            mdns,
+        )
+    )
+    val selfContact = org.example.peermarket.node.discovery.SelfContact(
+        nodeId = selfId.value, peerHost = self.host, listenPort = cfg.listenPort,
+        controlHost = self.controlHost, controlPort = self.controlPort,
+    )
+    discovery.advertise(selfContact)
 
     // ---- Market commands ----
     val commandService = CommandService(
@@ -345,7 +367,7 @@ fun main(args: Array<String>) = runBlocking {
             runCatching { links.closeAll() }
             runCatching { peerClient.close() }
             runCatching { server.stop() }
-            runCatching { mdns.stop() }
+            runCatching { discovery.close() }
             kotlin.system.exitProcess(0)
             error("unreachable")
         },
@@ -374,22 +396,19 @@ fun main(args: Array<String>) = runBlocking {
         finger = finger,
         store = itemStore,
         shaper = shaper,
+        queue = commandQueue,
+        settings = settings,
         onKill = {
             MarketLogger.boot("control: KILL — exiting")
             runCatching { links.closeAll() }
             runCatching { peerClient.close() }
             runCatching { server.stop() }
-            runCatching { mdns.stop() }
+            runCatching { discovery.close() }
             kotlin.system.exitProcess(0)
             error("unreachable")
         },
     )
     controlServer.start()
-
-    val discovery = DiscoveryFacade(cfg, mdns, BootstrapClient(cfg.bootstrap.host, cfg.bootstrap.port))
-    // Nodes register with the bootstrap using their peer-routable host:port so
-    // OTHER nodes can dial them. The bootstrap is *only* for that setup hand-off.
-    discovery.registerWithBootstrap(selfId.value, self.host, cfg.listenPort, selfControlPort = self.controlPort)
 
     suspend fun helloSeed(seed: org.example.peermarket.node.discovery.BootstrapContact) {
         val peer = PeerAddress(seed.nodeId, seed.host, seed.port)
@@ -416,7 +435,6 @@ fun main(args: Array<String>) = runBlocking {
         }
     }
 
-    val seed = discovery.findSeed(selfId.value)
     suspend fun sendHello(peer: PeerAddress) {
         val hello = HelloBody(
             nodeId = selfId.value,
@@ -440,21 +458,26 @@ fun main(args: Array<String>) = runBlocking {
         }
     }
 
-    if (seed != null) helloSeed(seed) else MarketLogger.neighbors(selfId, emptyList())
+    val seeds = discovery.discover(selfId.value)
+    if (seeds.isEmpty()) MarketLogger.neighbors(selfId, emptyList())
+    else seeds.forEach { helloSeed(it) }
 
     // Background re-discovery: as long as we have fewer than maxNeighbors,
-    // retry the bootstrap/mDNS for a replacement seed. This re-fires after a
+    // retry the bootstrap/mDNS/static for replacement seeds. This re-fires after a
     // latency eviction drops us below the cap so we don't stay degraded.
     scope.launch {
         while (true) {
             kotlinx.coroutines.delay(2_500)
-            if (finger.neighbors().size >= maxNeighborsResolved) continue
-            val retry = discovery.findSeed(selfId.value) ?: continue
-            // Don't re-attach to a peer that's currently blacklisted for latency.
-            val key = "${retry.host}:${retry.port}"
-            val expiry = latencyBlacklist[key] ?: 0L
-            if (System.currentTimeMillis() < expiry) continue
-            helloSeed(retry)
+            if (finger.neighbors().size >= (settings.maxNeighbors() ?: maxNeighborsAuto)) continue
+            val found = discovery.discover(selfId.value)
+            for (retry in found) {
+                if (finger.neighbors().any { it.nodeId.value == retry.nodeId }) continue
+                // Don't re-attach to a peer that's currently blacklisted for latency.
+                val key = "${retry.host}:${retry.port}"
+                val expiry = latencyBlacklist[key] ?: 0L
+                if (System.currentTimeMillis() < expiry) continue
+                helloSeed(retry)
+            }
         }
     }
 
@@ -476,10 +499,10 @@ fun main(args: Array<String>) = runBlocking {
     // session, and put it in the blacklist for a cooldown so gossip doesn't
     // re-add it. The re-discovery loop above will then look for a fresh seed.
     scope.launch {
-        val hardMs = cfg.latency.linkHardMs
         val cooldownMs = 30_000L
         while (true) {
             kotlinx.coroutines.delay(2_000)
+            val hardMs = settings.linkHardMs()
             for (peer in finger.neighbors()) {
                 val peerKey = "${peer.host}:${peer.port}"
                 val cur = shaper.baseLatencyMs(peerKey)
@@ -547,7 +570,7 @@ fun main(args: Array<String>) = runBlocking {
     }
 
     // ---- CLI loop ----
-    CliLoop(commandService, scope).start()
+    CliLoop(commandService, settingsController, commandQueue, scope).start()
 
     awaitShutdown()
 }

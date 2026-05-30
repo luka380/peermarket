@@ -41,4 +41,14 @@ class CommandTest {
     @Test fun `bad qty yields Unknown`() {
         assertTrue(CommandParser.parse("list_item Telefon NaN") is Command.Unknown)
     }
+
+    @Test
+    fun parses_set_and_get() {
+        assertEquals(Command.Set("failure.weakFailMs", "1234"), CommandParser.parse("set failure.weakFailMs 1234"))
+        assertEquals(Command.Set("discovery.providers", "static, mdns"),
+            CommandParser.parse("set discovery.providers static, mdns"))
+        assertEquals(Command.Get("latency.linkHardMs"), CommandParser.parse("get latency.linkHardMs"))
+        assertEquals(Command.Get(null), CommandParser.parse("get"))
+        assertEquals("set expects <key> <value>", (CommandParser.parse("set onlykey") as Command.Unknown).reason)
+    }
 }

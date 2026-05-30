@@ -6,6 +6,8 @@ sealed interface Command {
     data class Subscribe(val host: String, val port: Int) : Command
     data class Buy(val itemId: String, val qty: Int) : Command
     data object Stop : Command
+    data class Set(val key: String, val value: String) : Command
+    data class Get(val key: String?) : Command
     data class Unknown(val line: String, val reason: String) : Command
 }
 
@@ -21,6 +23,10 @@ object CommandParser {
             "subscribe" -> parseSubscribe(tokens.drop(1), line)
             "buy"       -> parseBuy(tokens.drop(1), line)
             "stop"      -> Command.Stop
+            "set"       -> if (tokens.size >= 3)
+                              Command.Set(tokens[1], tokens.drop(2).joinToString(" "))
+                           else Command.Unknown(line, "set expects <key> <value>")
+            "get"       -> Command.Get(tokens.getOrNull(1))
             else        -> Command.Unknown(line, "unknown verb '${tokens[0]}'")
         }
     }

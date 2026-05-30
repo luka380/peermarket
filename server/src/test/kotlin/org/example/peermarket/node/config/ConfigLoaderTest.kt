@@ -3,6 +3,7 @@ package org.example.peermarket.node.config
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -68,7 +69,8 @@ class ConfigLoaderTest {
         assertEquals(10_000L, cfg.strongFailMs)
         assertEquals(3, cfg.shardReplicas)
         assertEquals(64, cfg.shardCount)
-        assertTrue(cfg.mdns.enabled)
+        assertFalse(cfg.mdns.enabled)
+        assertEquals(setOf("bootstrap"), cfg.discovery.providers)
     }
 
     @Test fun `process env overrides file values`() {
@@ -118,7 +120,7 @@ class ConfigLoaderTest {
     }
 
     @Test
-    fun `discovery defaults to mdns and bootstrap`() {
+    fun `discovery defaults to bootstrap only with mdns off`() {
         val cfg = ConfigLoader.load(
             processEnv = mapOf(
                 "LISTEN_PORT" to "7100",
@@ -126,8 +128,9 @@ class ConfigLoaderTest {
                 "BOOTSTRAP_PORT" to "7000",
             ),
         )
-        assertEquals(setOf("mdns", "bootstrap"), cfg.discovery.providers)
+        assertEquals(setOf("bootstrap"), cfg.discovery.providers)
         assertEquals(emptyList<String>(), cfg.discovery.staticPeers)
+        assertFalse(cfg.mdns.enabled)
     }
 
     private fun codeDefaultsForTest() = mapOf(

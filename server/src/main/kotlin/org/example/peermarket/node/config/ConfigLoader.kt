@@ -10,7 +10,7 @@ object ConfigLoader {
         "STRONG_FAIL_MS"             to "10000",
         "SHARD_REPLICAS"             to "3",
         "SHARD_COUNT"                to "64",
-        "MDNS_ENABLED"               to "true",
+        "MDNS_ENABLED"               to "false",
         "MDNS_TIMEOUT_MS"            to "1500",
         "LATENCY_SIMULATE_ENABLED"   to "true",
         "LATENCY_BASE_MS_MIN"        to "20",
@@ -18,7 +18,11 @@ object ConfigLoader {
         "LATENCY_JITTER_MS"          to "20",
         "LATENCY_LINK_SOFT_MS"       to "250",
         "LATENCY_LINK_HARD_MS"       to "750",
-        "DISCOVERY_PROVIDERS"        to "mdns,bootstrap",
+        // Default: neighbors come from the bootstrap server only. mDNS is off and
+        // STATIC_PEERS is empty unless explicitly configured. A node is fully
+        // self-contained at boot — registers with bootstrap, takes one contact, and
+        // self-organizes; with no reachable peers it starts a new network alone.
+        "DISCOVERY_PROVIDERS"        to "bootstrap",
     )
 
     fun load(envFile: Path? = null, processEnv: Map<String, String> = emptyMap()): NodeConfig {

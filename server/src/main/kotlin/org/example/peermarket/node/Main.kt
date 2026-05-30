@@ -331,7 +331,12 @@ fun main(args: Array<String>) = runBlocking {
     val mdns = MdnsDiscovery(
         enabled = { "mdns" in settings.providers() && settings.mdnsEnabled() },
         timeoutMs = { cfg.mdns.timeoutMs },
-    ).also { it.start() }
+    ).also {
+        // Resilient init: a JmDNS failure (no multicast interface, etc.) must never
+        // crash node boot. If mDNS is off this is a wasted no-op; if it's on but
+        // start() failed, browse/advertise degrade to no-ops (jmdns stays null).
+        runCatching { it.start() }.onFailure { e -> MarketLogger.boot("mdns start failed: ${e.message}") }
+    }
 
     val discovery = org.example.peermarket.node.discovery.DiscoveryService(
         listOf(

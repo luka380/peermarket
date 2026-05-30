@@ -48,4 +48,12 @@ class LatencyShaperTest {
         assertEquals((1..50).toSet(), log.toSet())
         assertTrue(log.toList() != (1..50).toList())
     }
+
+    @Test fun `delayFor returns immediately when disabled`() = runBlocking {
+        val s = LatencyShaper(seed = 1L, baseRange = { 100_000..100_000 }, jitter = { 0 }, enabled = { false })
+        val start = System.nanoTime()
+        s.delayFor("peer-a")
+        val elapsedMs = (System.nanoTime() - start) / 1_000_000
+        assertTrue(elapsedMs < 1_000, "disabled shaper should not delay; took ${elapsedMs}ms")
+    }
 }

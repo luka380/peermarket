@@ -16,12 +16,13 @@ class CommandQueue(scope: CoroutineScope) {
 
     init {
         scope.launch {
-            for (unit in ch) {
-                runCatching { unit() }
+            for (cmd in ch) {
+                runCatching { cmd() }
                     .onFailure { MarketLogger.boot("command failed: ${it.message}") }
             }
         }
     }
 
-    fun submit(block: suspend () -> Unit) { ch.trySend(block) }
+    /** Returns false if the queue is already closed (scope cancelled / shutting down). */
+    fun submit(block: suspend () -> Unit): Boolean = ch.trySend(block).isSuccess
 }

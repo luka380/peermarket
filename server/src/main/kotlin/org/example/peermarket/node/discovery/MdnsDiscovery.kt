@@ -6,7 +6,14 @@ import java.net.InetAddress
 
 data class MdnsPeer(val nodeId: String, val host: String, val port: Int, val controlPort: Int = 0)
 
-class MdnsDiscovery(private val serviceType: String = "_peermarket._tcp.local.") {
+class MdnsDiscovery(
+    private val enabled: () -> Boolean = { true },
+    private val timeoutMs: () -> Long = { 1500L },
+    private val serviceType: String = "_peermarket._tcp.local.",
+) : DiscoveryProvider {
+
+    override val name = "mdns"
+    override fun isEnabled() = enabled()
 
     private var jmdns: JmDNS? = null
     private var registered: ServiceInfo? = null
@@ -45,4 +52,15 @@ class MdnsDiscovery(private val serviceType: String = "_peermarket._tcp.local.")
         jmdns = null
         registered = null
     }
+
+    // DiscoveryProvider interface implementations
+    override fun advertise(self: SelfContact) =
+        advertise(self.nodeId, self.listenPort, self.controlPort)
+
+    override fun discover(selfNodeId: String): List<BootstrapContact> =
+        runCatching { browse(timeoutMs()) }.getOrDefault(emptyList())
+            .filter { it.nodeId != selfNodeId }
+            .map { BootstrapContact(it.nodeId, it.host, it.port, it.controlPort) }
+
+    override fun close() = stop()
 }

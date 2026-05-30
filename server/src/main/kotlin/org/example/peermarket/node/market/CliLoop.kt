@@ -8,19 +8,34 @@ import kotlinx.coroutines.withContext
 import org.example.peermarket.node.settings.SettingsController
 import org.example.peermarket.shared.id.ItemId
 import org.example.peermarket.shared.id.NodeId
+import java.nio.file.Files
+import java.nio.file.Path
 
 /**
- * Reads stdin (console / file redirect) line-by-line on the IO dispatcher and
- * submits parsed commands to the shared [queue]. Settings mutations are queued
- * too (so they serialize with commands); `get` is a direct read.
+ * Command intake. On start it first replays the per-node [inputFile] (the default
+ * commands known up front), then keeps reading live stdin so
+ * the interactive console still works. Both paths submit to the shared [queue];
+ * settings mutations are queued too, while `get` is a direct read.
  */
 class CliLoop(
     private val service: CommandService,
     private val settings: SettingsController,
     private val queue: CommandQueue,
     private val scope: CoroutineScope,
+    private val inputFile: Path? = null,
 ) {
     fun start(): Job = scope.launch {
+        // 1) Replay the input file (if any) — commands placed there up front.
+        if (inputFile != null) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    Files.newBufferedReader(inputFile).use { r ->
+                        while (true) { val line = r.readLine() ?: break; handle(line) }
+                    }
+                }
+            }
+        }
+        // 2) Keep reading live stdin so interactive console / shell redirection works.
         val reader = withContext(Dispatchers.IO) { System.`in`.bufferedReader() }
         while (true) {
             val line = withContext(Dispatchers.IO) { reader.readLine() } ?: break

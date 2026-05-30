@@ -392,6 +392,16 @@ fun main(args: Array<String>) = runBlocking {
 
     // ---- Control channel for the GUI ----
     org.example.peermarket.node.control.ControlSink.install()
+
+    // ---- File-based command I/O (default) ----
+    // Resolve ./files/<test>-input + <test>-output (or input.txt/output.txt) and tee
+    // every emitted tag into the output file. Installed AFTER ControlSink so the GUI
+    // stream + stdout still receive every line. Returns the input file to replay.
+    val ioSpec = org.example.peermarket.node.io.TestIo.resolve(args)
+    val inputFile = org.example.peermarket.node.io.TestIo.install(ioSpec)
+    MarketLogger.boot(
+        "io test=${ioSpec.name ?: "(default)"} input=${ioSpec.input} output=${ioSpec.output}"
+    )
     val controlServer = org.example.peermarket.node.control.ControlServer(
         listenPort = cfg.controlPort,
         advertisedControlPort = self.controlPort,
@@ -574,7 +584,7 @@ fun main(args: Array<String>) = runBlocking {
     }
 
     // ---- CLI loop ----
-    CliLoop(commandService, settingsController, commandQueue, scope).start()
+    CliLoop(commandService, settingsController, commandQueue, scope, inputFile).start()
 
     awaitShutdown()
 }

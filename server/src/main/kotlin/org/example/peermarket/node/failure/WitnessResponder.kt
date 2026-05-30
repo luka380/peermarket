@@ -12,13 +12,13 @@ class WitnessResponder(
     private val selfId: NodeId,
     private val tracker: FailureTracker,
     private val outbound: Replication.Outbound,
-    private val weakFailMs: Long,
+    private val weakFailMs: () -> Long,
 ) {
     suspend fun handle(envelope: Envelope, from: NodeId) {
         val body = Json.decodeFromJsonElement(WitnessRequestBody.serializer(), envelope.body)
         val suspect = NodeId(body.suspectNodeId)
         val stale = tracker.staleMs(suspect)
-        val ok = stale != null && stale >= weakFailMs
+        val ok = stale != null && stale >= weakFailMs()
         outbound.send(
             from,
             Envelope(

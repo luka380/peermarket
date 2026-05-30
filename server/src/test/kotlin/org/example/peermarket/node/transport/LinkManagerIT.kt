@@ -49,7 +49,7 @@ class LinkManagerIT {
         client = PeerClient()
         lm = LinkManager(
             client,
-            LatencyShaper(seed = 1L, baseRange = 0..0, jitter = 0),
+            LatencyShaper(seed = 1L, baseRange = { 0..0 }, jitter = { 0 }),
             onInbound = { replyArrived.complete(it) },
         )
 

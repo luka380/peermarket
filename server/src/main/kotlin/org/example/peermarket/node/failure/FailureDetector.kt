@@ -31,8 +31,8 @@ class FailureDetector(
     private val tracker: FailureTracker,
     private val outbound: Replication.Outbound,
     private val peers: () -> Collection<NodeId>,
-    private val weakFailMs: Long,
-    private val strongFailMs: Long,
+    private val weakFailMs: () -> Long,
+    private val strongFailMs: () -> Long,
     private val onStrongFail: suspend (NodeId) -> Unit,
     private val pollMs: Long = 200L,
     private val clockNanos: () -> Long = System::nanoTime,
@@ -58,7 +58,7 @@ class FailureDetector(
 
             when (cur?.first) {
                 null -> {
-                    if (stale >= weakFailMs) {
+                    if (stale >= weakFailMs()) {
                         state[p] = Phase.WEAK to now
                         MarketLogger.weakFail(p)
                         sendWitnessRequest(p)
@@ -66,14 +66,14 @@ class FailureDetector(
                 }
                 Phase.WEAK -> {
                     val sincePhaseMs = (now - cur.second) / 1_000_000
-                    if (sincePhaseMs >= weakFailMs) {
+                    if (sincePhaseMs >= weakFailMs()) {
                         // Re-issue witness request to a fresh candidate.
                         state[p] = Phase.WEAK to now
                         sendWitnessRequest(p)
                     }
                 }
                 Phase.CONFIRMED -> {
-                    if (stale >= strongFailMs) {
+                    if (stale >= strongFailMs()) {
                         state.remove(p)
                         MarketLogger.strongFail(p)
                         tracker.forget(p)

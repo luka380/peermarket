@@ -69,8 +69,9 @@ fun main(args: Array<String>) = runBlocking {
 
     val clock = LamportClock()
     val shaper = LatencyShaper(
-        baseRange = cfg.latency.baseMsMin..cfg.latency.baseMsMax,
-        jitter    = cfg.latency.jitterMs,
+        baseRange = { cfg.latency.baseMsMin..cfg.latency.baseMsMax },
+        jitter    = { cfg.latency.jitterMs },
+        enabled   = { cfg.latency.simulateEnabled },
     )
     val selfPeerHost = bestSelfHost()
     val selfControlHost = cfg.advertiseControlHost ?: selfPeerHost
@@ -89,7 +90,7 @@ fun main(args: Array<String>) = runBlocking {
     val neighbors = NeighborManager(
         selfId = selfId,
         table = finger,
-        maxNeighbors = maxNeighborsResolved,
+        maxNeighbors = { maxNeighborsResolved },
     )
     // Latency blacklist: peerKey ("host:port") → wall-clock ms when the cooldown ends.
     // Populated by the eviction loop below; consulted by NeighborManager.acceptPeer
@@ -191,15 +192,15 @@ fun main(args: Array<String>) = runBlocking {
         selfId = selfId,
         tracker = failureTracker,
         outbound = outboundAdapter,
-        weakFailMs = cfg.weakFailMs,
+        weakFailMs = { cfg.weakFailMs },
     )
     val failureDetector = FailureDetector(
         selfId = selfId,
         tracker = failureTracker,
         outbound = outboundAdapter,
         peers = { finger.neighbors().map { it.nodeId } },
-        weakFailMs = cfg.weakFailMs,
-        strongFailMs = cfg.strongFailMs,
+        weakFailMs = { cfg.weakFailMs },
+        strongFailMs = { cfg.strongFailMs },
         onStrongFail = { deadNode ->
             val prev = membershipStore.snapshot()
             val ts = clock.tick()

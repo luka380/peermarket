@@ -51,7 +51,7 @@ class ShardManagerIT {
         )
         val memA = ShardMembershipStore(mem)
         val memB = ShardMembershipStore(mem)
-        val shaper = LatencyShaper(seed = 1L, baseRange = 0..0, jitter = 0)
+        val shaper = LatencyShaper(seed = 1L, baseRange = { 0..0 }, jitter = { 0 })
 
         val clientA = PeerClient().also(clients::add)
         val clientB = PeerClient().also(clients::add)

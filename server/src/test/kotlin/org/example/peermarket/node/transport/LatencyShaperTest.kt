@@ -11,7 +11,7 @@ import kotlin.time.measureTime
 class LatencyShaperTest {
 
     @Test fun `default base latency is within configured range`() {
-        val s = LatencyShaper(seed = 42L, baseRange = 20..80, jitter = 0)
+        val s = LatencyShaper(seed = 42L, baseRange = { 20..80 }, jitter = { 0 })
         val a = s.baseLatencyMs("peer-a")
         val b = s.baseLatencyMs("peer-b")
         assertTrue(a in 20..80, "base for peer-a out of range: $a")
@@ -19,24 +19,24 @@ class LatencyShaperTest {
     }
 
     @Test fun `base latency is stable per peer`() {
-        val s = LatencyShaper(seed = 7L, baseRange = 0..1000, jitter = 0)
+        val s = LatencyShaper(seed = 7L, baseRange = { 0..1000 }, jitter = { 0 })
         assertEquals(s.baseLatencyMs("peer-x"), s.baseLatencyMs("peer-x"))
     }
 
     @Test fun `override replaces base`() {
-        val s = LatencyShaper(seed = 1L, baseRange = 0..0, jitter = 0)
+        val s = LatencyShaper(seed = 1L, baseRange = { 0..0 }, jitter = { 0 })
         s.override("peer-y", 250)
         assertEquals(250, s.baseLatencyMs("peer-y"))
     }
 
     @Test fun `delay sleeps approximately base + jitter`() {
-        val s = LatencyShaper(seed = 3L, baseRange = 50..50, jitter = 0)
+        val s = LatencyShaper(seed = 3L, baseRange = { 50..50 }, jitter = { 0 })
         val elapsed = measureTime { runBlocking { s.delayFor("peer-z") } }
         assertTrue(elapsed.inWholeMilliseconds in 45..200, "elapsed=$elapsed")
     }
 
     @Test fun `jitter can reorder small concurrent frames`() = runBlocking {
-        val s = LatencyShaper(seed = 9L, baseRange = 10..10, jitter = 40)
+        val s = LatencyShaper(seed = 9L, baseRange = { 10..10 }, jitter = { 40 })
         val log = mutableListOf<Int>()
         val tasks = (1..50).map { i ->
             async {

@@ -76,7 +76,7 @@ class MarketEndToEndIT {
         val memB = ShardMembershipStore(mem)
         val storeA = ItemStore()
         val storeB = ItemStore()
-        val shaper = LatencyShaper(seed = 1L, baseRange = 0..0, jitter = 0)
+        val shaper = LatencyShaper(seed = 1L, baseRange = { 0..0 }, jitter = { 0 })
 
         val clientA = PeerClient().also(clients::add)
         val clientB = PeerClient().also(clients::add)

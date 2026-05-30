@@ -39,8 +39,8 @@ class FailureDetectorTest {
         tracker = tracker,
         outbound = out,
         peers = { peers },
-        weakFailMs = 200L,
-        strongFailMs = 600L,
+        weakFailMs = { 200L },
+        strongFailMs = { 600L },
         onStrongFail = onStrong,
         clockNanos = clock::get,
     )

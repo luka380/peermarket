@@ -102,8 +102,8 @@ class FailureEndToEndIT {
             tracker = tracker,
             outbound = outbound,
             peers = { listOf(deadA, witnessC) },
-            weakFailMs = 200L,
-            strongFailMs = 600L,
+            weakFailMs = { 200L },
+            strongFailMs = { 600L },
             onStrongFail = onStrong,
             clockNanos = clock::get,
         )

@@ -28,7 +28,7 @@ class WitnessResponderTest {
         clock.set(0L); tracker.recordSeen(NodeId("stale"))
         clock.set(10_000_000_000L)   // 10 seconds later
         val out = FakeOut()
-        val responder = WitnessResponder(NodeId("self"), tracker, out, weakFailMs = 4_000L)
+        val responder = WitnessResponder(NodeId("self"), tracker, out, weakFailMs = { 4_000L })
 
         responder.handle(
             Envelope(
@@ -57,7 +57,7 @@ class WitnessResponderTest {
         clock.set(0L); tracker.recordSeen(NodeId("fresh"))
         clock.set(100_000_000L)      // 100ms later
         val out = FakeOut()
-        val responder = WitnessResponder(NodeId("self"), tracker, out, weakFailMs = 4_000L)
+        val responder = WitnessResponder(NodeId("self"), tracker, out, weakFailMs = { 4_000L })
 
         responder.handle(
             Envelope(
@@ -74,7 +74,7 @@ class WitnessResponderTest {
 
     @Test fun `replies ok=false when peer is unknown`() = runBlocking {
         val out = FakeOut()
-        val responder = WitnessResponder(NodeId("self"), FailureTracker(), out, weakFailMs = 4_000L)
+        val responder = WitnessResponder(NodeId("self"), FailureTracker(), out, weakFailMs = { 4_000L })
         responder.handle(
             Envelope(
                 type = FailureFrameType.WITNESS_REQUEST,

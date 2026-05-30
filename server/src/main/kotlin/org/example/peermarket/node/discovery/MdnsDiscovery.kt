@@ -18,8 +18,17 @@ class MdnsDiscovery(
     private var jmdns: JmDNS? = null
     private var registered: ServiceInfo? = null
 
+    /** Idempotent. Creates the JmDNS instance (joins multicast) on first call.
+     *  Lazy: the interface entry points call [ensureStarted] only when mDNS is
+     *  enabled, so a node with mDNS off never touches multicast at all. */
+    @Synchronized
     fun start() {
+        if (jmdns != null) return
         jmdns = JmDNS.create(InetAddress.getLocalHost())
+    }
+
+    private fun ensureStarted() {
+        if (jmdns == null) runCatching { start() }
     }
 
     fun advertise(nodeId: String, port: Int, controlPort: Int = 0) {
@@ -53,14 +62,19 @@ class MdnsDiscovery(
         registered = null
     }
 
-    // DiscoveryProvider interface implementations
-    override fun advertise(self: SelfContact) =
+    // DiscoveryProvider interface implementations. Both lazily start JmDNS on
+    // first use; DiscoveryService only calls these when isEnabled() is true.
+    override fun advertise(self: SelfContact) {
+        ensureStarted()
         advertise(self.nodeId, self.listenPort, self.controlPort)
+    }
 
-    override fun discover(selfNodeId: String): List<BootstrapContact> =
-        runCatching { browse(timeoutMs()) }.getOrDefault(emptyList())
+    override fun discover(selfNodeId: String): List<BootstrapContact> {
+        ensureStarted()
+        return runCatching { browse(timeoutMs()) }.getOrDefault(emptyList())
             .filter { it.nodeId != selfNodeId }
             .map { BootstrapContact(it.nodeId, it.host, it.port, it.controlPort) }
+    }
 
     override fun close() = stop()
 }

@@ -328,15 +328,14 @@ fun main(args: Array<String>) = runBlocking {
     }
     server.start()
 
+    // mDNS is lazy: JmDNS is created on first discover()/advertise() and only when
+    // the provider is enabled. With the default bootstrap-only config, mDNS never
+    // touches multicast — no JmDNS thread, no log noise — making each node fully
+    // self-contained at boot regardless of the network environment.
     val mdns = MdnsDiscovery(
         enabled = { "mdns" in settings.providers() && settings.mdnsEnabled() },
         timeoutMs = { cfg.mdns.timeoutMs },
-    ).also {
-        // Resilient init: a JmDNS failure (no multicast interface, etc.) must never
-        // crash node boot. If mDNS is off this is a wasted no-op; if it's on but
-        // start() failed, browse/advertise degrade to no-ops (jmdns stays null).
-        runCatching { it.start() }.onFailure { e -> MarketLogger.boot("mdns start failed: ${e.message}") }
-    }
+    )
 
     val discovery = org.example.peermarket.node.discovery.DiscoveryService(
         listOf(

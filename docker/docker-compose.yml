@@ -26,6 +26,8 @@ x-node-env: &node-env
   MAX_NEIGHBORS: "3"
   MDNS_ENABLED: "true"
   MDNS_TIMEOUT_MS: "1500"
+  DISCOVERY_PROVIDERS: "mdns,bootstrap"
+  # STATIC_PEERS: "node-a:7100,node-b:7100"
   LATENCY_SIMULATE_ENABLED: "true"
   LATENCY_BASE_MS_MIN: "20"
   LATENCY_BASE_MS_MAX: "80"

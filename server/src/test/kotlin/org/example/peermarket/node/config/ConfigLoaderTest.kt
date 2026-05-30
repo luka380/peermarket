@@ -27,6 +27,7 @@ class ConfigLoaderTest {
         "LATENCY_JITTER_MS"        to "20",
         "LATENCY_LINK_SOFT_MS"     to "250",
         "LATENCY_LINK_HARD_MS"     to "750",
+        "DISCOVERY_PROVIDERS"      to "mdns,bootstrap",
     )
 
     @Test fun `fromMap parses a fully populated config`() {
@@ -89,7 +90,7 @@ class ConfigLoaderTest {
     }
 
     @Test
-    fun parses_discovery_providers_and_static_peers() {
+    fun `parses discovery providers and static peers`() {
         val cfg = ConfigLoader.fromMap(
             mapOf(
                 "LISTEN_PORT" to "7100",
@@ -117,19 +118,13 @@ class ConfigLoaderTest {
     }
 
     @Test
-    fun discovery_defaults_to_mdns_and_bootstrap() {
-        val cfg = ConfigLoader.fromMap(
-            mapOf(
-                "LISTEN_PORT" to "7100", "CONTROL_PORT" to "7901",
-                "BOOTSTRAP_HOST" to "127.0.0.1", "BOOTSTRAP_PORT" to "7000",
-                "WEAK_FAIL_MS" to "4000", "STRONG_FAIL_MS" to "10000",
-                "SHARD_REPLICAS" to "3", "SHARD_COUNT" to "64",
-                "MDNS_ENABLED" to "true", "MDNS_TIMEOUT_MS" to "1500",
-                "LATENCY_SIMULATE_ENABLED" to "true",
-                "LATENCY_BASE_MS_MIN" to "20", "LATENCY_BASE_MS_MAX" to "80",
-                "LATENCY_JITTER_MS" to "20", "LATENCY_LINK_SOFT_MS" to "250",
-                "LATENCY_LINK_HARD_MS" to "750",
-            )
+    fun `discovery defaults to mdns and bootstrap`() {
+        val cfg = ConfigLoader.load(
+            processEnv = mapOf(
+                "LISTEN_PORT" to "7100",
+                "BOOTSTRAP_HOST" to "127.0.0.1",
+                "BOOTSTRAP_PORT" to "7000",
+            ),
         )
         assertEquals(setOf("mdns", "bootstrap"), cfg.discovery.providers)
         assertEquals(emptyList<String>(), cfg.discovery.staticPeers)
@@ -149,5 +144,6 @@ class ConfigLoaderTest {
         "LATENCY_JITTER_MS"        to "20",
         "LATENCY_LINK_SOFT_MS"     to "250",
         "LATENCY_LINK_HARD_MS"     to "750",
+        "DISCOVERY_PROVIDERS"      to "mdns,bootstrap",
     )
 }

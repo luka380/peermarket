@@ -19,6 +19,7 @@ data class NodeConfig(
     val mdns: Mdns,
     val latency: Latency,
     val clusterSecret: String?,
+    /** Default mirrors the DISCOVERY_PROVIDERS codeDefault in ConfigLoader. */
     val discovery: Discovery = Discovery(setOf("mdns", "bootstrap"), emptyList()),
 ) {
     data class Bootstrap(val host: String, val port: Int)

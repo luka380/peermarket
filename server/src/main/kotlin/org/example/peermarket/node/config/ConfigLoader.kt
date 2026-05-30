@@ -62,12 +62,14 @@ object ConfigLoader {
             ),
             clusterSecret  = opt("CLUSTER_SECRET"),
             discovery      = NodeConfig.Discovery(
-                providers   = csvSet(map["DISCOVERY_PROVIDERS"] ?: "mdns,bootstrap"),
+                providers   = csvSet(req("DISCOVERY_PROVIDERS")),
                 staticPeers = csvList(map["STATIC_PEERS"]),
             ),
         )
     }
 
+    // Provider names are case-insensitive tokens (lowercased); peer host:port
+    // strings must preserve case, so only csvSet lowercases.
     private fun csvSet(s: String): Set<String> =
         s.split(",").map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
 

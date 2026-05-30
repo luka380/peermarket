@@ -16,6 +16,7 @@ data class State(
     val discovered: List<DiscoveredPeer> = emptyList(),
     val mdnsPeers: List<DiscoveredPeer> = emptyList(),
     val snapshotPeers: List<DiscoveredPeer> = emptyList(),
+    val settings: Map<String, String> = emptyMap(),
 )
 
 /** A node found via mDNS browse of `_peermarket._tcp.local.`. */

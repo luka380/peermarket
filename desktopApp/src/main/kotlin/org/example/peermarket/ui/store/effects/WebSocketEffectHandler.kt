@@ -25,6 +25,7 @@ import org.example.peermarket.shared.proto.ControlPeerView
 import org.example.peermarket.shared.proto.Envelope
 import org.example.peermarket.shared.proto.EnvelopeJson
 import org.example.peermarket.shared.proto.EventBody
+import org.example.peermarket.shared.proto.SettingsSnapshotBody
 import org.example.peermarket.shared.proto.SnapshotBody
 import org.example.peermarket.ui.discovery.HarnessClient
 import org.example.peermarket.ui.store.Action
@@ -185,6 +186,10 @@ class WebSocketEffectHandler(
             ControlFrameType.EVENT -> {
                 val body = Json.decodeFromJsonElement(EventBody.serializer(), env.body)
                 store.submit(Action.LogLineReceived(body.line))
+            }
+            ControlFrameType.SETTINGS_SNAPSHOT -> {
+                val body = Json.decodeFromJsonElement(SettingsSnapshotBody.serializer(), env.body)
+                store.submit(Action.SettingsReceived(body.settings))
             }
         }
     }

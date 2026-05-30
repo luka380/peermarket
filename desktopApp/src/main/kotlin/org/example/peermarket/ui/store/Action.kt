@@ -26,4 +26,5 @@ sealed interface Action {
         val links: List<LinkView>,
         val peers: List<DiscoveredPeer>,
     ) : Action
+    data class SettingsReceived(val settings: Map<String, String>) : Action
 }

@@ -24,6 +24,10 @@ sealed interface Intent {
     ) : Intent
     data class KillNode(val target: NodeId) : Intent
 
+    // Settings plumbing — no UI panel yet; wired for future use.
+    data object RequestSettings : Intent
+    data class FireSetSetting(val key: String, val value: String) : Intent
+
     // Form field updates.
     data class SetField(val update: PendingForms.() -> PendingForms) : Intent
 }

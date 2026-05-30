@@ -103,6 +103,29 @@ object Reducer {
         )
 
         is Intent.SetField -> state.copy(pendingForms = intent.update(state.pendingForms)) to emptyList()
+
+        Intent.RequestSettings -> state to listOf(
+            SideEffect.SendControlFrame(
+                "GET_SETTINGS",
+                Json.encodeToString(
+                    kotlinx.serialization.json.JsonObject.serializer(),
+                    buildJsonObject { },
+                ),
+            )
+        )
+
+        is Intent.FireSetSetting -> state to listOf(
+            SideEffect.SendControlFrame(
+                "SET_SETTING",
+                Json.encodeToString(
+                    kotlinx.serialization.json.JsonObject.serializer(),
+                    buildJsonObject {
+                        put("key", intent.key)
+                        put("value", intent.value)
+                    },
+                ),
+            )
+        )
     }
 
     fun applyAction(state: State, action: Action): Pair<State, List<SideEffect>> = when (action) {
@@ -138,6 +161,8 @@ object Reducer {
                 snapshotPeers = action.peers,
                 discovered = mergePeers(state.mdnsPeers, action.peers),
             ) to emptyList()
+
+        is Action.SettingsReceived -> state.copy(settings = action.settings) to emptyList()
     }
 
     private fun mergePeers(a: List<DiscoveredPeer>, b: List<DiscoveredPeer>): List<DiscoveredPeer> {

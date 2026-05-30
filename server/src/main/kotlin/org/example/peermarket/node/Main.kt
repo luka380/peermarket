@@ -583,8 +583,32 @@ fun main(args: Array<String>) = runBlocking {
         }
     }
 
+    // Periodic item anti-entropy: re-push every locally-held item to the CURRENT
+    // replica set of its shard. Closes the re-replication gap — items listed before
+    // the topology converged (or whose shard was later reassigned) get backfilled to
+    // their new replicas, so `buy` resolves stock correctly instead of OUT_OF_STOCK.
+    // Idempotent (LWW upsert on receipt); the owner + current replicas do the work.
+    scope.launch {
+        while (true) {
+            kotlinx.coroutines.delay(2_000)
+            runCatching { replication.antiEntropyPush() }
+        }
+    }
+
     // ---- CLI loop ----
-    CliLoop(commandService, settingsController, commandQueue, scope, inputFile).start()
+    // Before replaying a scripted input file, wait until this node has joined the
+    // network (>=1 neighbor) — bounded by a timeout for the lone first node — then a
+    // short grace so membership gossip + one item anti-entropy cycle land. This makes
+    // file-scripted `buy`/`search` resolve against a converged view with stock
+    // backfilled, instead of racing the join. Live stdin/GUI commands are unaffected.
+    val awaitReady: suspend () -> Unit = {
+        val joinDeadline = System.currentTimeMillis() + 6_000
+        while (finger.neighbors().isEmpty() && System.currentTimeMillis() < joinDeadline) {
+            kotlinx.coroutines.delay(200)
+        }
+        kotlinx.coroutines.delay(3_000)  // gossip convergence + first anti-entropy push
+    }
+    CliLoop(commandService, settingsController, commandQueue, scope, inputFile, awaitReady).start()
 
     awaitShutdown()
 }

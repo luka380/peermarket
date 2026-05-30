@@ -104,6 +104,47 @@ class Replication(
         return ack
     }
 
+    /**
+     * Anti-entropy: push every locally-held item to the CURRENT replica set of its
+     * shard (minus self). Idempotent via the receiver's LWW [ItemStore.upsert], so
+     * re-pushes never clobber a fresher (e.g. post-buy) version.
+     *
+     * This closes the re-replication gap: when membership grows or a shard is
+     * reassigned, nodes that became replicas after an item was listed never received
+     * it (replication only ran at list time). The OWNER and any current replica
+     * re-push, so within one cycle every current replica holds the item and `buy`
+     * resolves stock correctly. A node holding a stale copy that is neither the owner
+     * nor a current replica stays silent (it isn't responsible for propagation).
+     */
+    suspend fun antiEntropyPush() {
+        val snap = membership.snapshot()
+        for (item in store.snapshot()) {
+            val replicas = snap.replicasOf(shardOf(item.id))
+            val responsible = item.ownerId == selfId || selfId in replicas
+            if (!responsible) continue
+            for (r in replicas) {
+                if (r == selfId) continue
+                outbound.send(r, replicateEnvelopeFor(r, item))
+            }
+        }
+    }
+
+    private fun replicateEnvelopeFor(toNodeId: NodeId, item: StoredItem): Envelope =
+        Envelope(
+            type = ShardFrameType.REPLICATE_ITEM,
+            msgId = UuidV7.newString(),
+            from = selfId.value, to = toNodeId.value,
+            lamport = item.lamport, epoch = item.epoch, ttl = 1,
+            body = Json.encodeToJsonElement(
+                ReplicateItemBody.serializer(),
+                ReplicateItemBody(
+                    itemId = item.id.value,
+                    name = item.name, qty = item.qty, ownerId = item.ownerId.value,
+                    epoch = item.epoch, lamport = item.lamport,
+                ),
+            ),
+        )
+
     fun handleReplicateAck(body: ReplicateAckBody) {
         val key = ItemId(body.itemId)
         val pending = inflight[key] ?: return

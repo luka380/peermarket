@@ -128,6 +128,48 @@ class ReplicationTest {
         assertEquals("not_primary", ack.reason)
     }
 
+    @Test fun `anti-entropy backfills a new replica that lacks the item`() = runBlocking {
+        // Owner A listed X while alone; membership later assigns the shard to [A, B].
+        // B never received the item. Anti-entropy must push X to B (not to self).
+        val selfId = NodeId("A")
+        val itemId = "00000000-0000-7000-8000-0000000000aa"
+        val shard = shardOf(ItemId(itemId))
+        val store = ItemStore().apply {
+            upsert(StoredItem(ItemId(itemId), "Laptop", 10, NodeId("A"), epoch = 1, lamport = 2))
+        }
+        val membership = ShardMembershipStore(
+            ShardMembership(epoch = 5, lamport = 9, map = mapOf(shard to listOf(NodeId("A"), NodeId("B")))),
+        )
+        val outbound = FakeOutbound()
+        val replication = Replication(selfId, membership, store, outbound, writeQuorum = 1)
+
+        replication.antiEntropyPush()
+
+        val pushes = outbound.sent.filter { it.second.type == ShardFrameType.REPLICATE_ITEM }
+        assertEquals(1, pushes.size)
+        assertEquals(NodeId("B"), pushes.first().first)
+        assertTrue(outbound.sent.none { it.first == selfId })
+    }
+
+    @Test fun `anti-entropy stays silent when self is neither owner nor replica`() = runBlocking {
+        // C holds a stale copy of X but is not the owner and not in the shard's replica set.
+        val selfId = NodeId("C")
+        val itemId = "00000000-0000-7000-8000-0000000000bb"
+        val shard = shardOf(ItemId(itemId))
+        val store = ItemStore().apply {
+            upsert(StoredItem(ItemId(itemId), "Laptop", 10, NodeId("A"), epoch = 1, lamport = 2))
+        }
+        val membership = ShardMembershipStore(
+            ShardMembership(epoch = 5, lamport = 9, map = mapOf(shard to listOf(NodeId("A"), NodeId("B")))),
+        )
+        val outbound = FakeOutbound()
+        val replication = Replication(selfId, membership, store, outbound, writeQuorum = 1)
+
+        replication.antiEntropyPush()
+
+        assertTrue(outbound.sent.none { it.second.type == ShardFrameType.REPLICATE_ITEM })
+    }
+
     @Test fun `single-replica write completes without followers`() = runBlocking {
         val selfId = NodeId("primary")
         val itemId = "00000000-0000-7000-8000-000000000002"

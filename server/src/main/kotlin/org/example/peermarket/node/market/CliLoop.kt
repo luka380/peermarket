@@ -23,10 +23,14 @@ class CliLoop(
     private val queue: CommandQueue,
     private val scope: CoroutineScope,
     private val inputFile: Path? = null,
+    /** Suspends until the node has joined + settled, so file-scripted commands
+     *  (esp. `buy`) run against a converged view with item data backfilled. */
+    private val awaitReady: suspend () -> Unit = {},
 ) {
     fun start(): Job = scope.launch {
         // 1) Replay the input file (if any) — commands placed there up front.
         if (inputFile != null) {
+            awaitReady()
             withContext(Dispatchers.IO) {
                 runCatching {
                     Files.newBufferedReader(inputFile).use { r ->

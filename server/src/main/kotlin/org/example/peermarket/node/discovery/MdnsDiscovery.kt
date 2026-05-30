@@ -4,7 +4,7 @@ import javax.jmdns.JmDNS
 import javax.jmdns.ServiceInfo
 import java.net.InetAddress
 
-data class MdnsPeer(val nodeId: String, val host: String, val port: Int)
+data class MdnsPeer(val nodeId: String, val host: String, val port: Int, val controlPort: Int = 0)
 
 class MdnsDiscovery(private val serviceType: String = "_peermarket._tcp.local.") {
 
@@ -15,14 +15,14 @@ class MdnsDiscovery(private val serviceType: String = "_peermarket._tcp.local.")
         jmdns = JmDNS.create(InetAddress.getLocalHost())
     }
 
-    fun advertise(nodeId: String, port: Int) {
+    fun advertise(nodeId: String, port: Int, controlPort: Int = 0) {
         val j = requireNotNull(jmdns) { "start() first" }
         val info = ServiceInfo.create(
             serviceType,
             "peermarket-$nodeId",
             port,
             0, 0,
-            mapOf("nodeId" to nodeId),
+            mapOf("nodeId" to nodeId, "controlPort" to controlPort.toString()),
         )
         j.registerService(info)
         registered = info
@@ -34,7 +34,8 @@ class MdnsDiscovery(private val serviceType: String = "_peermarket._tcp.local.")
         return infos.mapNotNull { info ->
             val nid = info.getPropertyString("nodeId") ?: return@mapNotNull null
             val host = info.getHostAddresses().firstOrNull() ?: return@mapNotNull null
-            MdnsPeer(nodeId = nid, host = host, port = info.port)
+            val cp = info.getPropertyString("controlPort")?.toIntOrNull() ?: 0
+            MdnsPeer(nodeId = nid, host = host, port = info.port, controlPort = cp)
         }
     }
 

@@ -35,3 +35,4 @@ plugins {
 include(":shared")
 include(":server")
 include(":desktopApp")
+include(":harness")

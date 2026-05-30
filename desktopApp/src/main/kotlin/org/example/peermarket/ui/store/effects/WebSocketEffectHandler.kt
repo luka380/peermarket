@@ -26,7 +26,9 @@ import org.example.peermarket.shared.proto.Envelope
 import org.example.peermarket.shared.proto.EnvelopeJson
 import org.example.peermarket.shared.proto.EventBody
 import org.example.peermarket.shared.proto.SnapshotBody
+import org.example.peermarket.ui.discovery.HarnessClient
 import org.example.peermarket.ui.store.Action
+import org.example.peermarket.ui.store.DiscoveredPeer
 import org.example.peermarket.ui.store.Health
 import org.example.peermarket.ui.store.LinkView
 import org.example.peermarket.ui.store.NodeView
@@ -37,6 +39,7 @@ class WebSocketEffectHandler(
     private val store: Store,
     private val scope: CoroutineScope =
         CoroutineScope(Dispatchers.IO + SupervisorJob()),
+    private val harness: HarnessClient = HarnessClient(),
 ) {
     private val http = HttpClient(CIO) { install(WebSockets) }
     private val lock = Mutex()
@@ -54,15 +57,47 @@ class WebSocketEffectHandler(
             is SideEffect.OpenWebSocket -> open(effect.host, effect.port)
             SideEffect.CloseWebSocket -> closeQuietly()
             is SideEffect.SendControlFrame -> send(effect.typeTag, effect.jsonBody)
+            is SideEffect.SendOneShotControlFrame ->
+                sendOneShot(effect.host, effect.port, effect.typeTag, effect.jsonBody)
             is SideEffect.KillRemote -> send("KILL", "{}")
             is SideEffect.EmitEvent -> { /* handled inside Store */ }
+        }
+    }
+
+    private suspend fun sendOneShot(host: String, port: Int, typeTag: String, jsonBody: String) {
+        runCatching {
+            // Same routing as open(): everything via the harness.
+            val ws = http.webSocketSession(
+                method = io.ktor.http.HttpMethod.Get,
+                host = harness.gatewayHost, port = harness.gatewayPort,
+                path = harness.controlPath(host, port),
+            )
+            val env = Envelope(
+                type = typeTag,
+                msgId = UuidV7.newString(),
+                from = "gui", to = "node",
+                lamport = 0, epoch = 0, ttl = 1,
+                body = Json.parseToJsonElement(jsonBody.ifEmpty { "{}" }),
+            )
+            ws.send(Frame.Text(EnvelopeJson.encode(env)))
+            // Give the server a moment to process before closing.
+            kotlinx.coroutines.delay(150)
+            runCatching { ws.close() }
+        }.onFailure {
+            store.submit(Action.WebSocketError("one-shot to $host:$port failed: ${it.message}"))
         }
     }
 
     private suspend fun open(host: String, port: Int) {
         closeQuietly()
         try {
-            val s = http.webSocketSession(method = HttpMethod.Get, host = host, port = port, path = "/control")
+            // All cluster traffic flows through the harness on the docker
+            // bridge — the GUI keeps just one socket out to the gateway.
+            val s = http.webSocketSession(
+                method = HttpMethod.Get,
+                host = harness.gatewayHost, port = harness.gatewayPort,
+                path = harness.controlPath(host, port),
+            )
             lock.withLock { session = s }
             pump = scope.launch {
                 try {
@@ -103,7 +138,9 @@ class WebSocketEffectHandler(
         when (env.type) {
             ControlFrameType.SNAPSHOT -> {
                 val body = Json.decodeFromJsonElement(SnapshotBody.serializer(), env.body)
-                store.submit(Action.AttachedToNode(NodeId(body.selfNodeId), body.selfHost, body.selfPort))
+                val attachedHost = body.selfControlHost.ifBlank { body.selfHost }
+                val attachedPort = if (body.selfControlPort > 0) body.selfControlPort else body.selfPort
+                store.submit(Action.AttachedToNode(NodeId(body.selfNodeId), attachedHost, attachedPort))
                 val nodes = (listOf(viewSelf(body)) + body.neighbors.map { viewPeer(it) })
                     .associateBy { it.id }
                 val links = body.neighbors.map {
@@ -115,6 +152,35 @@ class WebSocketEffectHandler(
                     )
                 }
                 store.submit(Action.SnapshotReceived(nodes, links))
+                // Peer expansion: the attached node hands us its full neighbor list
+                // (with their /control endpoints). This is the P2P replacement for
+                // asking a (now-defunct) bootstrap server.
+                val peersFromSnapshot = buildList {
+                    val selfControlHost = body.selfControlHost.ifBlank { body.selfHost }
+                    add(
+                        DiscoveredPeer(
+                            nodeId = body.selfNodeId,
+                            host = selfControlHost,
+                            listenPort = body.selfPort,
+                            controlPort = body.selfControlPort,
+                        ),
+                    )
+                    for (p in body.neighbors) {
+                        if (p.controlPort > 0) {
+                            add(
+                                DiscoveredPeer(
+                                    nodeId = p.nodeId,
+                                    host = p.controlHost.ifBlank { p.host },
+                                    listenPort = p.port,
+                                    controlPort = p.controlPort,
+                                ),
+                            )
+                        }
+                    }
+                }
+                if (peersFromSnapshot.isNotEmpty()) {
+                    store.submit(Action.SnapshotPeerExpansion(peersFromSnapshot))
+                }
             }
             ControlFrameType.EVENT -> {
                 val body = Json.decodeFromJsonElement(EventBody.serializer(), env.body)

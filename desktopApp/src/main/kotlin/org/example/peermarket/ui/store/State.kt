@@ -13,6 +13,17 @@ data class State(
     val links: List<LinkView> = emptyList(),
     val logs: List<String> = emptyList(),
     val pendingForms: PendingForms = PendingForms(),
+    val discovered: List<DiscoveredPeer> = emptyList(),
+    val mdnsPeers: List<DiscoveredPeer> = emptyList(),
+    val snapshotPeers: List<DiscoveredPeer> = emptyList(),
+)
+
+/** A node found via mDNS browse of `_peermarket._tcp.local.`. */
+data class DiscoveredPeer(
+    val nodeId: String,
+    val host: String,
+    val listenPort: Int,
+    val controlPort: Int,
 )
 
 data class NodeView(

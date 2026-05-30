@@ -24,17 +24,22 @@ class DiscoveryFacade(
             }
             MarketLogger.boot("mdns produced no peers; falling back to bootstrap")
         }
-        val seed = runCatching { bootstrap.requestOneContact() }.getOrNull()
-        if (seed != null) {
-            MarketLogger.boot("bootstrap seed=${seed.nodeId} @${seed.host}:${seed.port}")
-        } else {
-            MarketLogger.boot("bootstrap empty — starting a new network")
+        // Try a few times — registrations + the bootstrap's random pick can
+        // hand us our own contact back if we registered first and only one
+        // entry is known.
+        repeat(5) {
+            val seed = runCatching { bootstrap.requestOneContact() }.getOrNull()
+            if (seed != null && seed.nodeId != selfNodeId) {
+                MarketLogger.boot("bootstrap seed=${seed.nodeId} @${seed.host}:${seed.port}")
+                return seed
+            }
         }
-        return seed
+        MarketLogger.boot("bootstrap empty (or self-only) — starting a new network")
+        return null
     }
 
-    fun registerWithBootstrap(selfNodeId: String, selfHost: String, selfPort: Int) {
-        runCatching { bootstrap.register(selfNodeId, selfHost, selfPort) }
+    fun registerWithBootstrap(selfNodeId: String, selfHost: String, selfPort: Int, selfControlPort: Int = 0) {
+        runCatching { bootstrap.register(selfNodeId, selfHost, selfPort, selfControlPort) }
             .onFailure { MarketLogger.boot("bootstrap register failed: ${it.message}") }
     }
 }

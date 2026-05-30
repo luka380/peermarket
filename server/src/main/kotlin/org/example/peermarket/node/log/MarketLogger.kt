@@ -13,6 +13,8 @@ object MarketLogger {
     fun strongFail(node: NodeId) = emit("[SYS-STRONG-FAIL] node:${node.value}")
     fun backupTakeover(deadNode: NodeId, itemIds: List<ItemId>) =
         emit("[SYS-BACKUP-TAKEOVER] node:${deadNode.value} item_ids:${itemIds.joinToString(",") { it.value }}")
+    fun latencyEvict(node: NodeId, latencyMs: Int, thresholdMs: Int) =
+        emit("[SYS-LATENCY-EVICT] node:${node.value} latency:${latencyMs}ms threshold:${thresholdMs}ms")
     fun marketList(itemId: ItemId, name: String, qty: Int) =
         emit("[MARKET-LIST] item_id:${itemId.value} name:\"$name\" qty:$qty")
     fun searchResult(itemId: ItemId, name: String, qty: Int, ownerId: NodeId) =

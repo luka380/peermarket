@@ -15,4 +15,15 @@ sealed interface Action {
         val links: List<LinkView>,
     ) : Action
     data class WebSocketError(val message: String) : Action
+    /** mDNS-sourced peers (the bootstrap-free path on local-network deployments). */
+    data class DiscoveryListUpdated(val peers: List<DiscoveredPeer>) : Action
+    /** Peers learned from the attached node's snapshot — the P2P expansion path. */
+    data class SnapshotPeerExpansion(val peers: List<DiscoveredPeer>) : Action
+    /** Full graph view: every node + every undirected edge the GUI could see
+     *  by probing every discovered peer's snapshot. Replaces the star view. */
+    data class MeshExpansionResult(
+        val nodes: Map<NodeId, NodeView>,
+        val links: List<LinkView>,
+        val peers: List<DiscoveredPeer>,
+    ) : Action
 }

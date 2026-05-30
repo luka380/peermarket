@@ -15,6 +15,13 @@ sealed interface Intent {
 
     // Observer-only controls — affect simulation, not market state.
     data class AdjustLatency(val peer: NodeId, val ms: Int) : Intent
+    /** Set the simulated latency on one specific directed edge: source → target.
+     *  Sent to the SOURCE node's /control directly, without touching the GUI's
+     *  primary attachment. */
+    data class SetEdgeLatency(
+        val sourceHost: String, val sourceControlPort: Int,
+        val targetPeerKey: String, val ms: Int,
+    ) : Intent
     data class KillNode(val target: NodeId) : Intent
 
     // Form field updates.

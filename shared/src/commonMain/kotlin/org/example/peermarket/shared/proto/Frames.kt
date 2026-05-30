@@ -23,6 +23,10 @@ data class HelloBody(
     val listenHost: String,
     val listenPort: Int,
     val ringKey: ULong,
+    /** Optional: the node's GUI /control port. 0 if not advertised. */
+    val controlPort: Int = 0,
+    /** Optional: GUI-routable host (defaults to listenHost). */
+    val controlHost: String = "",
 ) : Body
 
 @Serializable
@@ -32,10 +36,16 @@ data class WelcomeBody(
     val listenPort: Int,
     val ringKey: ULong,
     val knownPeers: List<KnownPeer>,
+    val controlPort: Int = 0,
+    val controlHost: String = "",
 ) : Body
 
 @Serializable
-data class KnownPeer(val nodeId: String, val host: String, val port: Int, val ringKey: ULong)
+data class KnownPeer(
+    val nodeId: String, val host: String, val port: Int, val ringKey: ULong,
+    val controlPort: Int = 0,
+    val controlHost: String = "",
+)
 
 @Serializable
 data class PingBody(val seq: Long) : Body
@@ -58,10 +68,20 @@ object ShardFrameType {
 data class MembershipEntry(val shardIndex: Int, val members: List<String>)
 
 @Serializable
+data class DirectoryEntry(
+    val nodeId: String, val host: String, val port: Int,
+    val controlPort: Int = 0, val controlHost: String = "",
+    val ringKey: ULong = 0UL,
+)
+
+@Serializable
 data class MembershipGossipBody(
     val epoch: Long,
     val lamport: Long,
     val entries: List<MembershipEntry>,
+    /** Full nodeId → address map known to the sender. Receiver populates its
+     *  own Directory so it can dial any node by id, not just direct neighbors. */
+    val directory: List<DirectoryEntry> = emptyList(),
 ) : Body
 
 @Serializable
@@ -106,7 +126,15 @@ object MarketFrameType {
 }
 
 @Serializable
-data class SearchQueryBody(val query: String) : Body
+data class SearchQueryBody(
+    val query: String,
+    /** Originator address — included so any node reached via forwarding can
+     *  reply directly without reverse-path routing. Defaults preserve binary
+     *  compatibility with tests that don't set them. */
+    val originatorNodeId: String = "",
+    val originatorHost: String = "",
+    val originatorPort: Int = 0,
+) : Body
 
 @Serializable
 data class SearchResultItem(
@@ -192,6 +220,10 @@ object ControlFrameType {
 data class ControlPeerView(
     val nodeId: String, val host: String, val port: Int,
     val ringKey: ULong, val rttMs: Int, val simulatedMs: Int,
+    /** The peer's /control WebSocket port. 0 if unknown. */
+    val controlPort: Int = 0,
+    /** GUI-routable host (defaults to [host]). */
+    val controlHost: String = "",
 )
 
 @Serializable
@@ -199,6 +231,8 @@ data class SnapshotBody(
     val selfNodeId: String, val selfHost: String, val selfPort: Int,
     val neighbors: List<ControlPeerView>,
     val items: Int,
+    val selfControlPort: Int = 0,
+    val selfControlHost: String = "",
 ) : Body
 
 @Serializable

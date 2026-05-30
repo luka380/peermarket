@@ -7,7 +7,13 @@ import kotlin.concurrent.write
 
 class FingerTable(val self: Peer) {
 
-    data class Peer(val nodeId: NodeId, val host: String, val port: Int, val ringKey: ULong)
+    data class Peer(
+        val nodeId: NodeId, val host: String, val port: Int, val ringKey: ULong,
+        /** GUI-routable host (may differ from peer-routable [host] under Docker port mapping). */
+        val controlHost: String = host,
+        /** GUI /control port. 0 if not known. */
+        val controlPort: Int = 0,
+    )
 
     private val slots = arrayOfNulls<Peer>(SLOT_COUNT)
     private val byId = HashMap<NodeId, Peer>()

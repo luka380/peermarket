@@ -4,6 +4,12 @@ data class NodeConfig(
     val nodeId: String?,                    // null → generated UUIDv7
     val listenPort: Int,
     val controlPort: Int,
+    /** When set, the GUI-routable host published in HELLO/WELCOME/snapshot — kept separate
+     *  from the peer-routable host (which is always the auto-detected one) so Docker port
+     *  mapping doesn't break inter-container P2P traffic. */
+    val advertiseControlHost: String?,
+    /** When set, the control port published to peers + GUI instead of [controlPort]. */
+    val advertiseControlPort: Int?,
     val bootstrap: Bootstrap,
     val weakFailMs: Long,
     val strongFailMs: Long,

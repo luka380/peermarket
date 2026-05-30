@@ -33,10 +33,12 @@ object ConfigLoader {
         fun bool(k: String): Boolean = req(k).equals("true", ignoreCase = true)
 
         return NodeConfig(
-            nodeId         = opt("NODE_ID"),
-            listenPort     = req("LISTEN_PORT").toInt(),
-            controlPort    = req("CONTROL_PORT").toInt(),
-            bootstrap      = NodeConfig.Bootstrap(
+            nodeId               = opt("NODE_ID"),
+            listenPort           = req("LISTEN_PORT").toInt(),
+            controlPort          = req("CONTROL_PORT").toInt(),
+            advertiseControlHost = opt("ADVERTISE_CONTROL_HOST") ?: opt("ADVERTISE_HOST"),
+            advertiseControlPort = optInt("ADVERTISE_CONTROL_PORT"),
+            bootstrap            = NodeConfig.Bootstrap(
                 host = req("BOOTSTRAP_HOST"),
                 port = req("BOOTSTRAP_PORT").toInt(),
             ),
@@ -65,6 +67,7 @@ object ConfigLoader {
         val keys = codeDefaults.keys + setOf(
             "NODE_ID", "LISTEN_PORT", "BOOTSTRAP_HOST", "BOOTSTRAP_PORT",
             "MAX_NEIGHBORS", "CLUSTER_SECRET",
+            "ADVERTISE_HOST", "ADVERTISE_CONTROL_HOST", "ADVERTISE_CONTROL_PORT",
         )
         return env.filterKeys { it in keys }
     }

@@ -10,7 +10,14 @@ class NeighborManager(
 ) {
     private var lastEmitted: List<NodeId> = emptyList()
 
+    /** Optional gate: when `false` for an incoming peer, the observation is
+     *  ignored. Used to enforce a latency blacklist so a peer that was just
+     *  evicted for being too slow doesn't get re-added by the next gossip. */
+    @Volatile
+    var acceptPeer: (FingerTable.Peer) -> Boolean = { true }
+
     fun observe(peer: FingerTable.Peer) {
+        if (!acceptPeer(peer)) return
         table.upsert(peer)
         evictIfNeeded()
         emitIfChanged()

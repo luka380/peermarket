@@ -47,6 +47,10 @@ class ControlServer(
     private val store: ItemStore,
     private val shaper: LatencyShaper,
     private val onKill: suspend () -> Nothing,
+    /** Control port that external clients reach — may differ from [listenPort] under Docker port mapping. */
+    private val advertisedControlPort: Int = listenPort,
+    /** GUI-routable host published in snapshots. Defaults to the CommandService's selfHost. */
+    private val advertisedControlHost: String = service.selfHost,
 ) {
     private var engine: EmbeddedServer<*, *>? = null
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -96,12 +100,16 @@ class ControlServer(
                 nodeId = it.nodeId.value, host = it.host, port = it.port,
                 ringKey = it.ringKey, rttMs = 0,
                 simulatedMs = shaper.baseLatencyMs("${it.host}:${it.port}"),
+                controlPort = it.controlPort,
+                controlHost = it.controlHost,
             )
         }
         val body = SnapshotBody(
             selfNodeId = service.selfId.value,
             selfHost = service.selfHost,
             selfPort = service.selfPort,
+            selfControlPort = advertisedControlPort,
+            selfControlHost = advertisedControlHost,
             neighbors = neighbors,
             items = store.snapshot().size,
         )

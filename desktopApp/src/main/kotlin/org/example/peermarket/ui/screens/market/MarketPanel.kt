@@ -26,7 +26,7 @@ fun MarketPanel(state: State, dispatch: (Intent) -> Unit) {
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
         SearchForm(dispatch)
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
-        SubscribeForm(dispatch)
+        SubscribeForm(state, dispatch)
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
         BuyForm(dispatch)
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
@@ -66,20 +66,34 @@ private fun SearchForm(dispatch: (Intent) -> Unit) {
 }
 
 @Composable
-private fun SubscribeForm(dispatch: (Intent) -> Unit) {
-    var host by remember { mutableStateOf("127.0.0.1") }
-    var port by remember { mutableStateOf("") }
+private fun SubscribeForm(state: State, dispatch: (Intent) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    var picked by remember(state.discovered) { mutableStateOf(state.discovered.firstOrNull()) }
     Text("subscribe", style = MaterialTheme.typography.titleSmall)
     Spacer(Modifier.height(4.dp))
-    OutlinedTextField(host, { host = it }, label = { Text("publisher host") }, modifier = Modifier.fillMaxWidth())
+    Text("Publisher (uses host:listenPort, not control port):", style = MaterialTheme.typography.bodySmall)
     Spacer(Modifier.height(4.dp))
-    OutlinedTextField(port, { port = it }, label = { Text("publisher port") }, modifier = Modifier.fillMaxWidth())
+    Box {
+        OutlinedButton(onClick = { expanded = true }, enabled = state.discovered.isNotEmpty()) {
+            Text(picked?.let { "${it.host}:${it.listenPort}" } ?: "Pick a publisher")
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            for (p in state.discovered) {
+                DropdownMenuItem(
+                    text = { Text("${p.nodeId.take(8)}…  ${p.host}:${p.listenPort}") },
+                    onClick = { picked = p; expanded = false },
+                )
+            }
+        }
+    }
     Spacer(Modifier.height(4.dp))
-    Button(onClick = {
-        val p = port.toIntOrNull() ?: return@Button
-        dispatch(Intent.FireSubscribe(host, p))
-        port = ""
-    }) { Text("Subscribe") }
+    Button(
+        onClick = {
+            val p = picked ?: return@Button
+            dispatch(Intent.FireSubscribe(p.host, p.listenPort))
+        },
+        enabled = picked != null,
+    ) { Text("Subscribe") }
 }
 
 @Composable

@@ -4,6 +4,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import org.example.peermarket.node.config.ConfigLoader
@@ -71,30 +72,99 @@ fun main(args: Array<String>) = runBlocking {
         baseRange = cfg.latency.baseMsMin..cfg.latency.baseMsMax,
         jitter    = cfg.latency.jitterMs,
     )
+    val selfPeerHost = bestSelfHost()
+    val selfControlHost = cfg.advertiseControlHost ?: selfPeerHost
+    val selfControlPort = cfg.advertiseControlPort ?: cfg.controlPort
     val self = FingerTable.Peer(
-        nodeId = selfId, host = bestSelfHost(), port = cfg.listenPort, ringKey = selfRingKey,
+        nodeId = selfId,
+        host = selfPeerHost,
+        port = cfg.listenPort,
+        ringKey = selfRingKey,
+        controlHost = selfControlHost,
+        controlPort = selfControlPort,
     )
     val finger = FingerTable(self)
+    val maxNeighborsResolved =
+        cfg.maxNeighbors ?: defaultMaxNeighbors(estimatedSize = 8, replicas = cfg.shardReplicas)
     val neighbors = NeighborManager(
         selfId = selfId,
         table = finger,
-        maxNeighbors = cfg.maxNeighbors ?: defaultMaxNeighbors(estimatedSize = 8, replicas = cfg.shardReplicas),
+        maxNeighbors = maxNeighborsResolved,
     )
+    // Latency blacklist: peerKey ("host:port") → wall-clock ms when the cooldown ends.
+    // Populated by the eviction loop below; consulted by NeighborManager.acceptPeer
+    // so gossip can't immediately re-add a peer we just evicted for being too slow.
+    val latencyBlacklist = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    neighbors.acceptPeer = { peer ->
+        val expiry = latencyBlacklist["${peer.host}:${peer.port}"] ?: 0L
+        System.currentTimeMillis() >= expiry
+    }
 
     val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     val peerClient = PeerClient()
-    val links = LinkManager(peerClient, shaper, onInbound = { env -> handleInbound(env, clock, neighbors) })
+    // Idempotency: same (msgId, from) seen via a different path → drop body.
+    // recordSeen for failure detection still fires (the sender did transmit).
+    val seenMessages = org.example.peermarket.node.transport.SeenMessages(capacity = 8_192)
+    val links = LinkManager(peerClient, shaper, onInbound = { env ->
+        val key = org.example.peermarket.node.transport.SeenMessages.key(env.msgId, env.from)
+        if (!seenMessages.seenOrRecord(key)) {
+            handleInbound(env, clock, neighbors)
+        }
+    })
 
     // ---- Shard layer ----
     val membershipStore = ShardMembershipStore(
         InitialAssignment.compute(nodes = listOf(selfId), replicas = cfg.shardReplicas)
     )
     val itemStore = ItemStore()
+
+    // Forward declaration: the outbound adapter dispatches inbound envelopes for
+    // self-addressed sends (toNodeId == selfId). The handler stack (commandService,
+    // shardManager) is constructed below, so we capture them through an array slot.
+    val selfDispatchRef = arrayOfNulls<suspend (Envelope) -> Unit>(1)
+
+    val directory = org.example.peermarket.node.topology.Directory()
+    directoryRef[0] = directory
+    // Self is always in the directory.
+    directory.record(self)
     val outboundAdapter = object : Replication.Outbound {
         override suspend fun send(toNodeId: NodeId, envelope: Envelope) {
-            val peer = finger.neighbors().firstOrNull { it.nodeId == toNodeId }
-                ?: return  // unknown peer — drop quietly; gossip will fix membership
-            links.send(PeerAddress(peer.nodeId.value, peer.host, peer.port), envelope)
+            if (toNodeId == selfId) {
+                selfDispatchRef[0]?.invoke(envelope)
+                return
+            }
+            // Resolution order:
+            //   1) exact NodeId match in the finger table
+            //   2) synthetic "host:port" id — match on address among neighbors
+            //   3) Directory (gossiped global nodeId → host:port map) — dial on demand
+            //   4) last resort: parse a "host:port" toNodeId and dial directly
+            val peers = finger.neighbors()
+            val byId = peers.firstOrNull { it.nodeId == toNodeId }
+            if (byId != null) {
+                links.send(PeerAddress(byId.nodeId.value, byId.host, byId.port), envelope)
+                return
+            }
+            val v = toNodeId.value
+            val idx = v.lastIndexOf(':')
+            if (idx > 0) {
+                val host = v.substring(0, idx)
+                val port = v.substring(idx + 1).toIntOrNull()
+                if (port != null) {
+                    val byAddr = peers.firstOrNull { it.host == host && it.port == port }
+                    if (byAddr != null) {
+                        links.send(PeerAddress(byAddr.nodeId.value, byAddr.host, byAddr.port), envelope)
+                    } else {
+                        links.send(PeerAddress(toNodeId.value, host, port), envelope)
+                    }
+                    return
+                }
+            }
+            val dirPeer = directory.lookup(toNodeId)
+            if (dirPeer != null) {
+                links.send(PeerAddress(dirPeer.nodeId.value, dirPeer.host, dirPeer.port), envelope)
+                return
+            }
+            // Truly unknown — drop quietly.
         }
     }
     val replication = Replication(
@@ -111,6 +181,7 @@ fun main(args: Array<String>) = runBlocking {
         store = itemStore,
         replication = replication,
         readRepair = readRepair,
+        directory = directory,
     )
 
     // ---- Failure detection ----
@@ -148,8 +219,8 @@ fun main(args: Array<String>) = runBlocking {
 
             finger.remove(deadNode)
 
-            // Gossip the updated membership.
-            val gossipBody = Gossip.encodeFull(membershipStore, selfId)
+            // Gossip the updated membership + directory.
+            val gossipBody = Gossip.encodeFull(membershipStore, selfId, directory)
             for (p in finger.neighbors()) {
                 outboundAdapter.send(
                     p.nodeId,
@@ -170,6 +241,12 @@ fun main(args: Array<String>) = runBlocking {
     val commandServiceRef = arrayOfNulls<CommandService>(1)
 
     val server = PeerServer(listenPort = cfg.listenPort) { env, reply ->
+        // (1) Failure detection first — even a duplicate proves the sender is alive.
+        failureDetector.recordSeen(NodeId(env.from))
+        clock.observe(env.lamport)
+        // (2) Idempotency — same (msgId, from) seen via another route → skip body.
+        val dedupeKey = org.example.peermarket.node.transport.SeenMessages.key(env.msgId, env.from)
+        if (seenMessages.seenOrRecord(dedupeKey)) return@PeerServer
         when (env.type) {
             FrameType.HELLO -> {
                 val body = Json.decodeFromJsonElement(HelloBody.serializer(), env.body)
@@ -178,17 +255,25 @@ fun main(args: Array<String>) = runBlocking {
                     host = body.listenHost,
                     port = body.listenPort,
                     ringKey = body.ringKey,
+                    controlHost = body.controlHost.ifBlank { body.listenHost },
+                    controlPort = body.controlPort,
                 )
                 neighbors.observe(incoming)
+                directory.record(incoming)
                 clock.observe(env.lamport)
                 failureDetector.recordSeen(NodeId(env.from))
                 val w = WelcomeBody(
                     nodeId = selfId.value,
-                    listenHost = bestSelfHost(),
+                    listenHost = self.host,
                     listenPort = cfg.listenPort,
                     ringKey = selfRingKey,
+                    controlPort = self.controlPort,
+                    controlHost = self.controlHost,
                     knownPeers = finger.neighbors().map {
-                        KnownPeer(it.nodeId.value, it.host, it.port, it.ringKey)
+                        KnownPeer(
+                            it.nodeId.value, it.host, it.port, it.ringKey,
+                            it.controlPort, it.controlHost,
+                        )
                     },
                 )
                 reply(
@@ -239,17 +324,21 @@ fun main(args: Array<String>) = runBlocking {
     }
     server.start()
 
-    val mdns = MdnsDiscovery().also { it.start(); it.advertise(selfId.value, cfg.listenPort) }
+    val mdns = MdnsDiscovery().also {
+        it.start()
+        it.advertise(selfId.value, cfg.listenPort, controlPort = self.controlPort)
+    }
 
     // ---- Market commands ----
     val commandService = CommandService(
         selfId = selfId,
-        selfHost = bestSelfHost(),
+        selfHost = self.host,  // peer-routable host — for SUB_REGISTER etc.
         selfPort = cfg.listenPort,
         membership = membershipStore,
         store = itemStore,
         outbound = outboundAdapter,
         clock = clock,
+        neighborsOf = { finger.neighbors().map { it.nodeId } },
         onStop = {
             MarketLogger.boot("stop received, shutting down")
             runCatching { links.closeAll() }
@@ -262,10 +351,24 @@ fun main(args: Array<String>) = runBlocking {
     )
     commandServiceRef[0] = commandService
 
+    // Self-dispatch for outbound.send(selfId, _): route envelopes addressed to self
+    // through the same handler stack as inbound peer messages. Without this,
+    // single-node bootstrap and self-as-primary writes would deadlock.
+    selfDispatchRef[0] = { env ->
+        val from = NodeId(env.from)
+        when {
+            commandService.handleInbound(env, from) -> {}
+            shardManager.handle(env, replyTo = from) -> {}
+            else -> handleInbound(env, clock, neighbors)
+        }
+    }
+
     // ---- Control channel for the GUI ----
     org.example.peermarket.node.control.ControlSink.install()
     val controlServer = org.example.peermarket.node.control.ControlServer(
         listenPort = cfg.controlPort,
+        advertisedControlPort = self.controlPort,
+        advertisedControlHost = self.controlHost,
         service = commandService,
         finger = finger,
         store = itemStore,
@@ -283,30 +386,75 @@ fun main(args: Array<String>) = runBlocking {
     controlServer.start()
 
     val discovery = DiscoveryFacade(cfg, mdns, BootstrapClient(cfg.bootstrap.host, cfg.bootstrap.port))
-    discovery.registerWithBootstrap(selfId.value, bestSelfHost(), cfg.listenPort)
+    // Nodes register with the bootstrap using their peer-routable host:port so
+    // OTHER nodes can dial them. The bootstrap is *only* for that setup hand-off.
+    discovery.registerWithBootstrap(selfId.value, self.host, cfg.listenPort, selfControlPort = self.controlPort)
 
-    val seed = discovery.findSeed(selfId.value)
-    if (seed != null) {
+    suspend fun helloSeed(seed: org.example.peermarket.node.discovery.BootstrapContact) {
         val peer = PeerAddress(seed.nodeId, seed.host, seed.port)
-        links.connect(peer)
+        runCatching { links.connect(peer) }.onFailure { return }
         val hello = HelloBody(
             nodeId = selfId.value,
-            listenHost = bestSelfHost(),
+            listenHost = self.host,
             listenPort = cfg.listenPort,
             ringKey = selfRingKey,
+            controlPort = self.controlPort,
+            controlHost = self.controlHost,
         )
-        links.send(
-            peer,
-            Envelope(
-                type = FrameType.HELLO,
-                msgId = UuidV7.newString(),
-                from = selfId.value, to = seed.nodeId,
-                lamport = clock.tick(), epoch = 0, ttl = 1,
-                body = Json.encodeToJsonElement(HelloBody.serializer(), hello),
-            ),
+        runCatching {
+            links.send(
+                peer,
+                Envelope(
+                    type = FrameType.HELLO,
+                    msgId = UuidV7.newString(),
+                    from = selfId.value, to = seed.nodeId,
+                    lamport = clock.tick(), epoch = 0, ttl = 1,
+                    body = Json.encodeToJsonElement(HelloBody.serializer(), hello),
+                ),
+            )
+        }
+    }
+
+    val seed = discovery.findSeed(selfId.value)
+    suspend fun sendHello(peer: PeerAddress) {
+        val hello = HelloBody(
+            nodeId = selfId.value,
+            listenHost = self.host,
+            listenPort = cfg.listenPort,
+            ringKey = selfRingKey,
+            controlPort = self.controlPort,
+            controlHost = self.controlHost,
         )
-    } else {
-        MarketLogger.neighbors(selfId, emptyList())
+        runCatching {
+            links.send(
+                peer,
+                Envelope(
+                    type = FrameType.HELLO,
+                    msgId = UuidV7.newString(),
+                    from = selfId.value, to = peer.nodeId,
+                    lamport = clock.tick(), epoch = 0, ttl = 1,
+                    body = Json.encodeToJsonElement(HelloBody.serializer(), hello),
+                ),
+            )
+        }
+    }
+
+    if (seed != null) helloSeed(seed) else MarketLogger.neighbors(selfId, emptyList())
+
+    // Background re-discovery: as long as we have fewer than maxNeighbors,
+    // retry the bootstrap/mDNS for a replacement seed. This re-fires after a
+    // latency eviction drops us below the cap so we don't stay degraded.
+    scope.launch {
+        while (true) {
+            kotlinx.coroutines.delay(2_500)
+            if (finger.neighbors().size >= maxNeighborsResolved) continue
+            val retry = discovery.findSeed(selfId.value) ?: continue
+            // Don't re-attach to a peer that's currently blacklisted for latency.
+            val key = "${retry.host}:${retry.port}"
+            val expiry = latencyBlacklist[key] ?: 0L
+            if (System.currentTimeMillis() < expiry) continue
+            helloSeed(retry)
+        }
     }
 
     Heartbeat(
@@ -321,6 +469,81 @@ fun main(args: Array<String>) = runBlocking {
         currentEpoch = { 0L },
     ).start()
     failureDetector.start(scope)
+
+    // Latency-aware eviction: if a peer's simulated latency exceeds the
+    // configured hard threshold, drop it from the finger table, close the
+    // session, and put it in the blacklist for a cooldown so gossip doesn't
+    // re-add it. The re-discovery loop above will then look for a fresh seed.
+    scope.launch {
+        val hardMs = cfg.latency.linkHardMs
+        val cooldownMs = 30_000L
+        while (true) {
+            kotlinx.coroutines.delay(2_000)
+            for (peer in finger.neighbors()) {
+                val peerKey = "${peer.host}:${peer.port}"
+                val cur = shaper.baseLatencyMs(peerKey)
+                if (cur > hardMs) {
+                    MarketLogger.latencyEvict(peer.nodeId, cur, hardMs)
+                    neighbors.forget(peer.nodeId)
+                    runCatching { links.close(PeerAddress(peer.nodeId.value, peer.host, peer.port)) }
+                    latencyBlacklist[peerKey] = System.currentTimeMillis() + cooldownMs
+                    // Also forget the FailureTracker entry so it can't cause
+                    // a phantom weak-fail right after the eviction.
+                    failureTracker.forget(peer.nodeId)
+                }
+            }
+            // Garbage-collect expired blacklist entries so the same peer can
+            // come back later if its latency drops.
+            val now = System.currentTimeMillis()
+            latencyBlacklist.entries.removeIf { it.value < now }
+        }
+    }
+
+    // Periodic membership convergence: when the known peer set changes, every node
+    // deterministically recomputes InitialAssignment over the same sorted node set
+    // with a strictly larger epoch, then gossips. Also dials any neighbor we don't
+    // yet have a session to so search/replication traffic can flow.
+    scope.launch {
+        var lastKnown: Set<NodeId> = emptySet()
+        while (true) {
+            kotlinx.coroutines.delay(1_500)
+            val peers = finger.neighbors()
+            val known = (peers.map { it.nodeId } + selfId).toSet()
+            if (known != lastKnown) {
+                val sortedKnown = known.toList().sortedBy { it.value }
+                val recomputed = InitialAssignment.compute(sortedKnown, cfg.shardReplicas)
+                val cur = membershipStore.snapshot()
+                val bumped = recomputed.copy(
+                    epoch = cur.epoch + 1,
+                    lamport = clock.tick(),
+                )
+                membershipStore.merge(bumped)
+                lastKnown = known
+            }
+            for (p in peers) {
+                val addr = PeerAddress(p.nodeId.value, p.host, p.port)
+                val wasConnected = "${p.host}:${p.port}" in links.connectedKeys()
+                if (!wasConnected) {
+                    runCatching { links.connect(addr) }
+                    // Greet so the peer's NeighborManager learns our host + control port.
+                    sendHello(addr)
+                }
+            }
+            val snap = membershipStore.snapshot()
+            val body = Gossip.encodeFull(membershipStore, selfId, directory)
+            for (p in peers) {
+                runCatching {
+                    outboundAdapter.send(
+                        p.nodeId,
+                        Gossip.envelopeFor(
+                            selfId = selfId, toNodeId = p.nodeId,
+                            body = body, lamport = clock.tick(), epoch = snap.epoch,
+                        ),
+                    )
+                }
+            }
+        }
+    }
 
     // ---- CLI loop ----
     CliLoop(commandService, scope).start()
@@ -342,23 +565,31 @@ private suspend fun handleInbound(
     clock.observe(env.lamport)
     if (env.type == FrameType.WELCOME) {
         val w = Json.decodeFromJsonElement(WelcomeBody.serializer(), env.body)
-        neighbors.observe(
-            FingerTable.Peer(
-                nodeId = NodeId(w.nodeId),
-                host = w.listenHost,
-                port = w.listenPort,
-                ringKey = w.ringKey,
-            )
+        val welcomer = FingerTable.Peer(
+            nodeId = NodeId(w.nodeId),
+            host = w.listenHost,
+            port = w.listenPort,
+            ringKey = w.ringKey,
+            controlHost = w.controlHost.ifBlank { w.listenHost },
+            controlPort = w.controlPort,
         )
+        neighbors.observe(welcomer)
+        directoryRef[0]?.record(welcomer)
         w.knownPeers.forEach { kp ->
-            neighbors.observe(
-                FingerTable.Peer(
-                    nodeId = NodeId(kp.nodeId), host = kp.host, port = kp.port, ringKey = kp.ringKey,
-                )
+            val peer = FingerTable.Peer(
+                nodeId = NodeId(kp.nodeId), host = kp.host, port = kp.port,
+                ringKey = kp.ringKey,
+                controlHost = kp.controlHost.ifBlank { kp.host },
+                controlPort = kp.controlPort,
             )
+            neighbors.observe(peer)
+            directoryRef[0]?.record(peer)
         }
     }
 }
+
+// Holder so the file-local handleInbound can reach the per-node Directory.
+private val directoryRef = arrayOfNulls<org.example.peermarket.node.topology.Directory>(1)
 
 private fun bestSelfHost(): String =
     runCatching { java.net.InetAddress.getLocalHost().hostAddress }.getOrDefault("127.0.0.1")

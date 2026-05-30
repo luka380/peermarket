@@ -74,11 +74,27 @@ object Reducer {
                 Json.encodeToString(
                     kotlinx.serialization.json.JsonObject.serializer(),
                     buildJsonObject {
-                        put("peer_id", intent.peer.value)
-                        put("latency_ms", intent.ms)
+                        // Wire format matches SetSimulatedLatencyBody on the server.
+                        put("peerKey", intent.peer.value)
+                        put("latencyMs", intent.ms)
                     },
                 ),
             )
+        )
+
+        is Intent.SetEdgeLatency -> state to listOf(
+            SideEffect.SendOneShotControlFrame(
+                host = intent.sourceHost,
+                port = intent.sourceControlPort,
+                typeTag = "SET_SIMULATED_LATENCY",
+                jsonBody = Json.encodeToString(
+                    kotlinx.serialization.json.JsonObject.serializer(),
+                    buildJsonObject {
+                        put("peerKey", intent.targetPeerKey)
+                        put("latencyMs", intent.ms)
+                    },
+                ),
+            ),
         )
 
         is Intent.KillNode -> state to listOf(
@@ -100,9 +116,41 @@ object Reducer {
 
         is Action.LogLineReceived -> state.copy(logs = (state.logs + action.line).takeLast(5_000)) to emptyList()
 
-        is Action.SnapshotReceived -> state.copy(nodes = action.nodes, links = action.links) to emptyList()
+        is Action.SnapshotReceived -> {
+            // Keep state.links if the MeshExpansionEngine has already populated
+            // it — its global view is richer than the attached-node star.
+            val nextLinks = if (state.links.isNotEmpty()) state.links else action.links
+            state.copy(nodes = action.nodes, links = nextLinks) to emptyList()
+        }
 
         is Action.WebSocketError -> state to listOf(SideEffect.EmitEvent(Event.Error(action.message)))
+
+        is Action.DiscoveryListUpdated ->
+            state.copy(mdnsPeers = action.peers, discovered = mergePeers(action.peers, state.snapshotPeers)) to emptyList()
+
+        is Action.SnapshotPeerExpansion ->
+            state.copy(snapshotPeers = action.peers, discovered = mergePeers(state.mdnsPeers, action.peers)) to emptyList()
+
+        is Action.MeshExpansionResult ->
+            state.copy(
+                nodes = action.nodes,
+                links = action.links,
+                snapshotPeers = action.peers,
+                discovered = mergePeers(state.mdnsPeers, action.peers),
+            ) to emptyList()
+    }
+
+    private fun mergePeers(a: List<DiscoveredPeer>, b: List<DiscoveredPeer>): List<DiscoveredPeer> {
+        // Dedupe by (host, controlPort) — preferring entries that have a non-zero controlPort.
+        val byKey = LinkedHashMap<String, DiscoveredPeer>()
+        for (p in (a + b)) {
+            val key = "${p.host}:${if (p.controlPort > 0) p.controlPort else p.listenPort}"
+            val existing = byKey[key]
+            if (existing == null || (existing.controlPort == 0 && p.controlPort > 0)) {
+                byKey[key] = p
+            }
+        }
+        return byKey.values.sortedBy { it.host + ":" + (if (it.controlPort > 0) it.controlPort else it.listenPort) }
     }
 }
 

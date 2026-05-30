@@ -42,13 +42,22 @@ class CommandService(
     private val onStop: suspend () -> Nothing,
     private val scope: CoroutineScope =
         CoroutineScope(Dispatchers.Default + SupervisorJob()),
+    /** Live finger-table neighbors — enables multi-hop SEARCH_QUERY flood. */
+    private val neighborsOf: () -> List<NodeId> = { emptyList() },
 ) {
     val listItemPending: OriginatorPending<ListItemAckBody> = OriginatorPending()
     val listItemOriginator = ListItemOriginator(selfId, membership, outbound, clock, listItemPending)
 
-    val searchScatter = SearchScatter(selfId, membership, outbound)
+    val searchScatter = SearchScatter(
+        selfId = selfId,
+        membership = membership,
+        outbound = outbound,
+        selfHost = selfHost,
+        selfPort = selfPort,
+        neighborsOf = neighborsOf,
+    )
     val searchGather = SearchGather()
-    val searchResponder = SearchResponder(selfId, store, outbound)
+    val searchResponder = SearchResponder(selfId, store, outbound, neighborsOf)
 
     val notifier = Notifier(selfId, outbound, subs, clock)
     val subscribeOriginator = SubscribeOriginator(selfId, outbound, clock, selfHost, selfPort)
@@ -69,6 +78,21 @@ class CommandService(
         val ts = clock.tick()
         val msgId = UuidV7.newString()
         searchGather.open(msgId)
+        // Seed the gather with our OWN local matches — the broadcast skips self.
+        val localMatches = store.snapshot()
+            .filter { it.name.contains(name, ignoreCase = true) }
+            .map {
+                org.example.peermarket.shared.proto.SearchResultItem(
+                    itemId = it.id.value, name = it.name, qty = it.qty,
+                    ownerId = it.ownerId.value, epoch = it.epoch, lamport = it.lamport,
+                )
+            }
+        if (localMatches.isNotEmpty()) {
+            searchGather.add(
+                msgId,
+                org.example.peermarket.shared.proto.SearchResultBody(localMatches),
+            )
+        }
         searchScatter.scatter(name, msgId, lamport = ts, epoch = membership.snapshot().epoch)
         // Flush asynchronously — emits [MARKET-SEARCH-RESULT] lines after a short window.
         scope.launch { searchGather.flush(msgId) }

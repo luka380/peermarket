@@ -21,6 +21,7 @@ class ShardManager(
     val readRepair: ReadRepair,
     private val scope: CoroutineScope =
         CoroutineScope(Dispatchers.Default + SupervisorJob()),
+    private val directory: org.example.peermarket.node.topology.Directory? = null,
 ) {
 
     /** Dispatch any shard-related inbound envelope. Returns true if handled. */
@@ -28,7 +29,7 @@ class ShardManager(
         when (envelope.type) {
             ShardFrameType.MEMBERSHIP_GOSSIP -> {
                 val body = Json.decodeFromJsonElement(MembershipGossipBody.serializer(), envelope.body)
-                Gossip.decodeAndMerge(membership, body)
+                Gossip.decodeAndMerge(membership, body, directory)
                 return true
             }
             ShardFrameType.LIST_ITEM -> {

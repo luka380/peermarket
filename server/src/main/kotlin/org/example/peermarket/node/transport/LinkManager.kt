@@ -37,9 +37,13 @@ class LinkManager(
     }
 
     suspend fun send(peer: PeerAddress, env: Envelope) {
-        val s = lock.withLock { sessions[peer.key] } ?: error("no session to ${peer.key}")
+        var s = lock.withLock { sessions[peer.key] }
+        if (s == null) {
+            runCatching { connect(peer) }
+            s = lock.withLock { sessions[peer.key] } ?: return
+        }
         shaper.delayFor(peer.key)
-        client.send(s, env)
+        runCatching { client.send(s, env) }
     }
 
     suspend fun close(peer: PeerAddress) {

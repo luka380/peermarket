@@ -32,6 +32,8 @@ dependencies {
     implementation(libs.ktor.clientWebsockets)
     implementation(libs.ktor.clientContentNegotiation)
     implementation(libs.ktor.serializationKotlinxJson)
+
+    implementation(libs.jmdns)
 }
 
 compose.desktop {

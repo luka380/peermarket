@@ -400,7 +400,8 @@ fun main(args: Array<String>) = runBlocking {
     val ioSpec = org.example.peermarket.node.io.TestIo.resolve(args)
     val inputFile = org.example.peermarket.node.io.TestIo.install(ioSpec)
     MarketLogger.boot(
-        "io test=${ioSpec.name ?: "(default)"} input=${ioSpec.input} output=${ioSpec.output}"
+        "io folder=${ioSpec.folder ?: "files"} test=${ioSpec.test ?: "(default)"} " +
+            "input=${ioSpec.input} output=${ioSpec.output}"
     )
     val controlServer = org.example.peermarket.node.control.ControlServer(
         listenPort = cfg.controlPort,

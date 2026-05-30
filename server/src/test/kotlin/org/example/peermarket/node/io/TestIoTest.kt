@@ -7,43 +7,53 @@ import kotlin.test.assertNull
 
 class TestIoTest {
 
-    private val base = Paths.get("files")
-
     @Test
-    fun `cli arg name wins`() {
-        val s = TestIo.resolve(arrayOf("test-1"), emptyMap(), base)
-        assertEquals("test-1", s.name)
-        assertEquals(base.resolve("test-1-input"), s.input)
-        assertEquals(base.resolve("test-1-output"), s.output)
+    fun `folder arg with default files`() {
+        val s = TestIo.resolve(arrayOf("node1"), emptyMap())
+        assertEquals("node1", s.folder)
+        assertNull(s.test)
+        assertEquals(Paths.get("node1").resolve("input.txt"), s.input)
+        assertEquals(Paths.get("node1").resolve("output.txt"), s.output)
     }
 
     @Test
-    fun `env name used when no arg`() {
-        val s = TestIo.resolve(emptyArray(), mapOf("TEST_NAME" to "run9"), base)
-        assertEquals("run9", s.name)
-        assertEquals(base.resolve("run9-input"), s.input)
-        assertEquals(base.resolve("run9-output"), s.output)
+    fun `folder arg plus test arg`() {
+        val s = TestIo.resolve(arrayOf("node1", "test-1"), emptyMap())
+        assertEquals("node1", s.folder)
+        assertEquals("test-1", s.test)
+        assertEquals(Paths.get("node1").resolve("test-1-input"), s.input)
+        assertEquals(Paths.get("node1").resolve("test-1-output"), s.output)
     }
 
     @Test
-    fun `defaults when nothing specified`() {
-        val s = TestIo.resolve(emptyArray(), emptyMap(), base)
-        assertNull(s.name)
-        assertEquals(base.resolve("input.txt"), s.input)
-        assertEquals(base.resolve("output.txt"), s.output)
+    fun `no args falls back to files folder`() {
+        val s = TestIo.resolve(emptyArray(), emptyMap())
+        assertNull(s.folder)
+        assertNull(s.test)
+        assertEquals(Paths.get("files").resolve("input.txt"), s.input)
+        assertEquals(Paths.get("files").resolve("output.txt"), s.output)
     }
 
     @Test
-    fun `env path arg is ignored as a name`() {
-        // A `.env` config-file arg must not be treated as the test name.
-        val s = TestIo.resolve(arrayOf("node.env"), emptyMap(), base)
-        assertNull(s.name)
-        assertEquals(base.resolve("input.txt"), s.input)
+    fun `test name from env when only folder arg given`() {
+        val s = TestIo.resolve(arrayOf("node2"), mapOf("TEST_NAME" to "run9"))
+        assertEquals("node2", s.folder)
+        assertEquals("run9", s.test)
+        assertEquals(Paths.get("node2").resolve("run9-input"), s.input)
     }
 
     @Test
-    fun `cli arg beats env`() {
-        val s = TestIo.resolve(arrayOf("argname"), mapOf("TEST_NAME" to "envname"), base)
-        assertEquals("argname", s.name)
+    fun `env path arg is ignored as positional`() {
+        // A `.env` config-file arg must not be taken as the folder or test.
+        val s = TestIo.resolve(arrayOf("node1", "node.env"), emptyMap())
+        assertEquals("node1", s.folder)
+        assertNull(s.test)
+        assertEquals(Paths.get("node1").resolve("input.txt"), s.input)
+    }
+
+    @Test
+    fun `positional test arg beats env`() {
+        val s = TestIo.resolve(arrayOf("node1", "argtest"), mapOf("TEST_NAME" to "envtest"))
+        assertEquals("argtest", s.test)
     }
 }

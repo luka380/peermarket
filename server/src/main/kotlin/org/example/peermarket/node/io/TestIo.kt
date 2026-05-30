@@ -6,43 +6,47 @@ import java.nio.file.Path
 import java.nio.file.Paths
 
 /**
- * Per-node file-based command I/O. By default a node reads its commands from a
- * file under `./files` and mirrors every emitted tag into a matching output file
- * (in addition to the existing sink, so stdout + the GUI /control stream keep
- * working — see [org.example.peermarket.node.control.ControlSink]).
+ * Per-node file-based command I/O. Each node reads its commands from a file inside
+ * its own folder and mirrors every emitted tag into a matching output file (in
+ * addition to the existing sink, so stdout + the GUI /control stream keep working —
+ * see [org.example.peermarket.node.control.ControlSink]).
  *
- * Name precedence: first non-`.env` CLI arg, then the `TEST_NAME` env var, else none.
+ * CLI positional args (after the optional `.env` path are filtered out):
+ *   args[0] = node folder, args[1] = test name; the test name also falls back to the
+ *   `TEST_NAME` env var. With no folder arg, the shared `./files` folder is used.
  *
- *   name "test-1" -> files/test-1-input , files/test-1-output
- *   no name       -> files/input.txt    , files/output.txt
+ *   server node1            -> node1/input.txt    , node1/output.txt
+ *   server node1 test-1     -> node1/test-1-input , node1/test-1-output
+ *   server                  -> files/input.txt    , files/output.txt   (fallback)
+ *   TEST_NAME=test-1 server  -> files/test-1-input , files/test-1-output
  *
  * The input file is created empty if absent ("makes or uses"). The output file is
  * truncated on start and flushed per line so it can be followed live.
  */
 object TestIo {
 
-    data class Spec(val name: String?, val input: Path, val output: Path)
-
-    fun resolveName(args: Array<String>, env: Map<String, String> = System.getenv()): String? =
-        args.firstOrNull { !it.endsWith(".env") }?.takeIf { it.isNotBlank() }
-            ?: env["TEST_NAME"]?.takeIf { it.isNotBlank() }
+    data class Spec(val folder: String?, val test: String?, val input: Path, val output: Path)
 
     fun resolve(
         args: Array<String>,
         env: Map<String, String> = System.getenv(),
-        baseDir: Path = Paths.get("files"),
+        defaultBase: Path = Paths.get("files"),
     ): Spec {
-        val name = resolveName(args, env)
-        return if (name != null)
-            Spec(name, baseDir.resolve("$name-input"), baseDir.resolve("$name-output"))
-        else
-            Spec(null, baseDir.resolve("input.txt"), baseDir.resolve("output.txt"))
+        val positional = args.filter { !it.endsWith(".env") }.filter { it.isNotBlank() }
+        val folder = positional.getOrNull(0)
+        val test = positional.getOrNull(1) ?: env["TEST_NAME"]?.takeIf { it.isNotBlank() }
+
+        val base = if (folder != null) Paths.get(folder) else defaultBase
+        val (inName, outName) =
+            if (test != null) "$test-input" to "$test-output"
+            else "input.txt" to "output.txt"
+        return Spec(folder, test, base.resolve(inName), base.resolve(outName))
     }
 
     /**
-     * Ensures the base dir + input file exist, truncates+opens the output file, and
-     * tees every [MarketLogger] line into it. Returns the input path for the CLI
-     * loop to replay at startup.
+     * Ensures the node folder + input file exist, truncates+opens the output file, and
+     * tees every [MarketLogger] line into it. Returns the input path for the CLI loop
+     * to replay at startup.
      */
     fun install(spec: Spec): Path {
         spec.input.parent?.let { Files.createDirectories(it) }

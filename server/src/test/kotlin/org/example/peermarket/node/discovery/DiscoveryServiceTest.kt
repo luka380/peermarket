@@ -31,4 +31,34 @@ class DiscoveryServiceTest {
         val svc = DiscoveryService(listOf(a, b))
         assertEquals(listOf("n2"), svc.discover("self").map { it.nodeId })
     }
+
+    @Test
+    fun throwing_provider_is_isolated() {
+        val boom = object : DiscoveryProvider {
+            override val name = "boom"
+            override fun isEnabled() = true
+            override fun discover(selfNodeId: String): List<BootstrapContact> = throw RuntimeException("boom")
+        }
+        val ok = stub("ok", true, BootstrapContact("n1", "h1", 1))
+        val svc = DiscoveryService(listOf(boom, ok))
+        assertEquals(listOf("n1"), svc.discover("self").map { it.nodeId })
+    }
+
+    @Test
+    fun advertise_only_enabled_and_isolates_failures() {
+        val advertised = mutableListOf<String>()
+        fun rec(n: String, on: Boolean, throwing: Boolean = false) = object : DiscoveryProvider {
+            override val name = n
+            override fun isEnabled() = on
+            override fun discover(selfNodeId: String) = emptyList<BootstrapContact>()
+            override fun advertise(self: SelfContact) {
+                if (throwing) throw RuntimeException("x")
+                advertised += n
+            }
+        }
+        val self = SelfContact("self", "h", 1, "h", 2)
+        val svc = DiscoveryService(listOf(rec("a", true), rec("b", false), rec("c", true, throwing = true)))
+        svc.advertise(self)
+        assertEquals(listOf("a"), advertised)   // b skipped (disabled), c threw but didn't break a
+    }
 }

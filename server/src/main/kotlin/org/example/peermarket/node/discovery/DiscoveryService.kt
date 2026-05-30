@@ -1,10 +1,15 @@
 package org.example.peermarket.node.discovery
 
+import org.example.peermarket.node.log.MarketLogger
+
 /** Unions every enabled [DiscoveryProvider]; dedupes by nodeId; drops self. */
 class DiscoveryService(private val providers: List<DiscoveryProvider>) {
 
     fun advertise(self: SelfContact) {
-        providers.filter { it.isEnabled() }.forEach { runCatching { it.advertise(self) } }
+        providers.filter { it.isEnabled() }.forEach { p ->
+            runCatching { p.advertise(self) }
+                .onFailure { MarketLogger.boot("${p.name} advertise failed: ${it.message}") }
+        }
     }
 
     fun discover(selfNodeId: String): List<BootstrapContact> {

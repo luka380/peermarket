@@ -22,6 +22,7 @@ import io.github.luka380.peermarket.shared.protocol.Refusal
 import io.github.luka380.peermarket.shared.protocol.Refused
 import io.github.luka380.peermarket.shared.protocol.ShardState
 import io.github.luka380.peermarket.shared.protocol.StoredListing
+import io.github.luka380.peermarket.shared.protocol.Waiter
 
 /**
  * One member's copy of a shard. It keeps two promises on which everything else rests: it never accepts a change that is
@@ -47,12 +48,16 @@ class Replica(state: ShardState, private val now: () -> Long) {
     private var groupPromised = Ballot.ZERO
     private var groupAccepted: GroupAccept? = null
 
+    /** Since when this member has accepted a next group. Usually it hears the decision right after that. */
+    var undecidedSince: Long? = null
+        private set
+
     var sealed = false
         private set
 
     init {
         state.listings.forEach(::store)
-        for ((item, tickets) in state.waiting) tickets.forEach { register(item, it) }
+        for ((item, waiters) in state.waiting) waiters.forEach { register(item, it.ticket, now() - it.silentMs) }
     }
 
     val listings: List<StoredListing> get() = slots.values.mapNotNull { it.stored }
@@ -123,6 +128,7 @@ class Replica(state: ShardState, private val now: () -> Long) {
         if (request.ballot < groupPromised) return Refused(Refusal.OLDER_BALLOT, groupPromised)
         groupPromised = request.ballot
         groupAccepted = request
+        undecidedSince = now()
         return Ok
     }
 
@@ -132,14 +138,18 @@ class Replica(state: ShardState, private val now: () -> Long) {
     }
 
     fun state() =
-        ShardState(group, listings, waiting.mapValues { (_, buyers) -> buyers.values.map { it.ticket } })
+        ShardState(
+            group,
+            listings,
+            waiting.mapValues { (_, buyers) -> buyers.values.map { Waiter(it.ticket, now() - it.seen) } },
+        )
 
     // ---- Buyers that wait for a listing ----
 
     /** Notes that a buyer waits, and names all others that do. */
     fun announce(request: LockAnnounce, leaseMs: Long): Message {
         if (sealed || request.epoch != group.epoch) return otherGroup()
-        register(request.item, request.ticket)
+        register(request.item, request.ticket, now())
         val buyers = waiting.getValue(request.item)
         buyers.values.removeIf { it.seen < now() - leaseMs }
         return LockWaiting(buyers.values.map { it.ticket }.filter { it != request.ticket })
@@ -158,10 +168,10 @@ class Replica(state: ShardState, private val now: () -> Long) {
         }
     }
 
-    private fun register(item: ItemId, ticket: Ticket) {
+    private fun register(item: ItemId, ticket: Ticket, seen: Long) {
         val buyers = waiting.getOrPut(item) { HashMap() }
         val known = buyers[ticket.buyer]
-        if (known == null || known.ticket <= ticket) buyers[ticket.buyer] = Waiting(ticket, now())
+        if (known == null || known.ticket <= ticket) buyers[ticket.buyer] = Waiting(ticket, seen)
     }
 
     /** Removes what questions about listings that do not exist have left behind. */

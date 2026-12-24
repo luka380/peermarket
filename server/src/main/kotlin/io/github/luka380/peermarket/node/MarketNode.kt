@@ -22,6 +22,7 @@ import io.github.luka380.peermarket.node.transport.Handshake
 import io.github.luka380.peermarket.node.transport.LatencyShaper
 import io.github.luka380.peermarket.node.transport.Links
 import io.github.luka380.peermarket.node.transport.Network
+import io.github.luka380.peermarket.shared.ItemId
 import io.github.luka380.peermarket.shared.LamportClock
 import io.github.luka380.peermarket.shared.NodeId
 import io.github.luka380.peermarket.shared.Peer
@@ -35,6 +36,7 @@ import io.github.luka380.peermarket.shared.protocol.GroupAccept
 import io.github.luka380.peermarket.shared.protocol.GroupPrepare
 import io.github.luka380.peermarket.shared.protocol.Groups
 import io.github.luka380.peermarket.shared.protocol.HandOver
+import io.github.luka380.peermarket.shared.protocol.HandedOver
 import io.github.luka380.peermarket.shared.protocol.HeldListing
 import io.github.luka380.peermarket.shared.protocol.Install
 import io.github.luka380.peermarket.shared.protocol.LockAnnounce
@@ -45,7 +47,6 @@ import io.github.luka380.peermarket.shared.protocol.Message
 import io.github.luka380.peermarket.shared.protocol.NeighbourStatus
 import io.github.luka380.peermarket.shared.protocol.NodeStatus
 import io.github.luka380.peermarket.shared.protocol.Notify
-import io.github.luka380.peermarket.shared.protocol.Ok
 import io.github.luka380.peermarket.shared.protocol.Ping
 import io.github.luka380.peermarket.shared.protocol.Pong
 import io.github.luka380.peermarket.shared.protocol.Prepare
@@ -58,7 +59,10 @@ import io.github.luka380.peermarket.shared.protocol.SubscribeReply
 import io.github.luka380.peermarket.shared.protocol.Sync
 import io.github.luka380.peermarket.shared.protocol.WitnessReply
 import io.github.luka380.peermarket.shared.protocol.WitnessRequest
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * One member of the marketplace. All its state is only touched from the scope of its [runtime]. It knows nothing about
@@ -74,9 +78,10 @@ class MarketNode(
     val log: EventLog = EventLog(),
 ) {
     /** Names the network this node belongs to, null until it has joined. Nodes of different networks never mix. */
-    private var networkId: String? = null
-    var joined = false
+    var networkId: String? = null
         private set
+    val joined: Boolean get() = entered.isCompleted
+    private val entered = CompletableDeferred<Unit>()
     private var stopping = false
 
     private val clock = LamportClock()
@@ -156,7 +161,7 @@ class MarketNode(
     }
 
     private fun begin() {
-        joined = true
+        entered.complete(Unit)
         ring.printNeighbours()
         runtime.repeat({ RingMaintenance.ROUND_MS }) { ring.round() }
         runtime.repeat({ FailureDetector.CHECK_MS }) {
@@ -169,6 +174,18 @@ class MarketNode(
         runtime.repeat({ Subscriptions.ROUND_MS }) { subscriptions.round() }
     }
 
+    suspend fun awaitJoined() = entered.await()
+
+    /**
+     * A living member to whom newcomers can be sent, if it is up to this node to name one. That is so for the one node
+     * that is responsible for the start of the ring.
+     */
+    fun memberToRecommend(): Peer? {
+        if (!joined || stopping || !table.isResponsibleFor(0UL)) return null
+        val healthy = links.all.map { it.peer }.filterNot { detector.isSuspected(it.id) }
+        return (healthy + self).random(runtime.random)
+    }
+
     /** Serves a connection from another node until it ends. May be called from any thread. */
     suspend fun accept(connection: Connection) = runtime.launch { links.accept(connection) }.join()
 
@@ -178,18 +195,39 @@ class MarketNode(
         stopping = true
         if (links.all.isEmpty()) return
         if (!keeper.handOver(HAND_OVER_LIMIT_MS)) log.node("leaving without having handed over everything")
-        handOverListings()
+        val left = handOverListings()
+        if (left > 0) log.node("leaving $left listings behind, which the others take over once they notice")
         links.all.map { it.peer.id }.forEach { overlay.tell(it, Bye) }
         delay(FAREWELL_MS + settings.latencyMaxMs)
         links.closeAll()
     }
 
-    private suspend fun handOverListings() {
-        val byHeir = market.owned.groupBy { item -> directory[item]?.members?.firstOrNull { it.id != self.id }?.id }
-        for ((heir, items) in byHeir) {
-            for (part in items.chunked(HAND_OVER_AT_ONCE)) {
-                if (heir != null) overlay.ask(heir, HandOver(part), HAND_OVER_LIMIT_MS)
+    /** Asks other nodes to continue to sell for this one. Returns how many listings are still without a new owner. */
+    private suspend fun handOverListings(): Int {
+        val deadline = runtime.now() + HAND_OVER_LISTINGS_LIMIT_MS
+        while (market.owned.isNotEmpty() && runtime.now() < deadline) {
+            val before = market.owned.size
+            val byHeir =
+                market.owned.groupBy { item ->
+                    val holders = directory[item]?.members.orEmpty().map { it.id }.filter { it != self.id }
+                    holders.firstOrNull { !detector.isSuspected(it) } ?: holders.firstOrNull()
+                }
+            coroutineScope {
+                for ((heir, items) in byHeir) {
+                    if (heir != null) launch { handOver(heir, items, deadline) }
+                }
             }
+            if (market.owned.size == before) delay(HAND_OVER_PAUSE_MS)
+        }
+        return market.owned.size
+    }
+
+    private suspend fun handOver(heir: NodeId, items: List<ItemId>, deadline: Long) {
+        for (part in items.chunked(HAND_OVER_AT_ONCE)) {
+            val limit = minOf(HAND_OVER_LIMIT_MS, deadline - runtime.now())
+            val reply = (if (limit > 0) overlay.ask(heir, HandOver(self, part), limit) else null) as? HandedOver
+            market.owned -= reply?.items.orEmpty().toSet()
+            if (reply == null) return
         }
     }
 
@@ -221,12 +259,13 @@ class MarketNode(
             is Notify -> if (subscriptions.onNotify(from, message)) subscriptions.round()
 
             is HandOver -> {
-                val owner = message.items.firstNotNullOfOrNull {
-                    store.listing(it)?.owner?.takeIf { o ->
-                        o.id == from
-                    }
-                }
-                return if (owner == null || takeover.accept(owner, message.items)) Ok else null
+                return HandedOver(
+                    if (stopping || message.owner.id != from) {
+                        emptyList()
+                    } else {
+                        takeover.accept(message.owner, message.items)
+                    },
+                )
             }
 
             // Answers reach whoever asked and do not arrive here.
@@ -302,6 +341,8 @@ class MarketNode(
         const val MAX_SHOWN = 200
         const val HAND_OVER_LIMIT_MS = 20_000L
         const val HAND_OVER_AT_ONCE = 50
+        const val HAND_OVER_LISTINGS_LIMIT_MS = 60_000L
+        const val HAND_OVER_PAUSE_MS = 500L
         const val FAREWELL_MS = 200L
     }
 }

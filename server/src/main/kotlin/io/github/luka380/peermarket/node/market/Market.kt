@@ -38,7 +38,7 @@ class Market(
         data object Forgotten : Sale
     }
 
-    /** Listings that belong to this node, as far as it knows. */
+    /** Listings that belong to this node, unless somebody has taken them over in the meantime. */
     val owned = LinkedHashSet<ItemId>()
 
     private enum class Listed { YES, ID_TAKEN }
@@ -120,19 +120,34 @@ class Market(
         mutex.leave(item)
     }
 
-    /** Becomes the owner of those of [items] that belong to [previous]. Returns the ones that this node owns now. */
-    suspend fun takeOver(items: Collection<ItemId>, previous: Peer): List<ItemId> =
-        items.filter { item ->
-            val outcome =
-                register.update(item, LIMIT_MS) { current ->
-                    if (current?.owner?.id == previous.id) {
-                        Change(current.copy(owner = self), true)
-                    } else {
-                        Change(current, current?.owner?.id == self.id)
-                    }
+    enum class Handover {
+        /** This node has become the owner. */
+        TAKEN,
+
+        /** The listing belongs to somebody else, or did belong to this node before. */
+        NOT_NEEDED,
+
+        /** Not enough replicas could be reached. If the attempt was sent, it may still happen. */
+        OPEN,
+    }
+
+    /** Becomes the owner of [item] if it belongs to [previous]. An unclear [attempt] can be continued with it later. */
+    suspend fun takeOver(item: ItemId, previous: Peer, attempt: Attempt): Handover {
+        val outcome =
+            register.update(item, TAKEOVER_LIMIT_MS, attempt) { current ->
+                when {
+                    current?.owner?.id == previous.id -> Change(current.copy(owner = self), Handover.TAKEN)
+
+                    // An earlier attempt has worked after all.
+                    attempt.sent && current?.owner?.id == self.id -> Change(current, Handover.TAKEN)
+
+                    else -> Change(current, Handover.NOT_NEEDED)
                 }
-            outcome is Outcome.Done && outcome.value
-        }.also { owned += it }
+            }
+        val result = (outcome as? Outcome.Done)?.value ?: Handover.OPEN
+        if (result == Handover.TAKEN) owned += item
+        return result
+    }
 
     /** What a purchase does to a listing. Called again for repeated attempts, so it first looks for an earlier one. */
     private fun sell(listing: Listing?, ticket: Ticket, quantity: Int, attempt: Attempt): Change<Sale> {
@@ -170,6 +185,7 @@ class Market(
 
     companion object {
         private const val LIMIT_MS = 15_000L
+        private const val TAKEOVER_LIMIT_MS = 5_000L
         private const val PATIENCE_MS = 30_000L
         private const val SECOND_COPY_CHECK_MS = 100L
         private const val SETTLE_PAUSE_MS = 1_000L

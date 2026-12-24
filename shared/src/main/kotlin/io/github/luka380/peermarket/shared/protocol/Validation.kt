@@ -32,7 +32,8 @@ fun Message.isSensible(): Boolean =
         is Seal -> next.isSensible() && next.epoch == epoch + 1
         is Install -> state.isSensible()
         is StateRequest -> isShard(shard)
-        is ShardState -> group.isSensible() && listings.all { it.isSensible(group.shard) }
+        is ShardState -> group.isSensible() && listings.all { it.isSensible(group.shard) } &&
+            waiting.values.all { waiters -> waiters.all { it.silentMs >= 0 } }
         is Sync -> digests.keys.all(::isShard)
         is SyncReply -> versions.keys.all(::isShard)
         is Repair -> isShard(shard) && listings.all { it.isSensible(shard) }
@@ -44,7 +45,9 @@ fun Message.isSensible(): Boolean =
         is SearchReply -> epochs.keys.all(::isShard) && matches.all { it.isSensible() }
         is SubscribeReply -> missed.all { Limits.isIdentifier(it.item.value) }
         is Notify -> Limits.isIdentifier(publication.item.value)
-        is HandOver -> items.all { Limits.isIdentifier(it.value) }
+        is HandOver -> owner.isSensible() && items.size <= MAX_HANDED_OVER_AT_ONCE &&
+            items.all { Limits.isIdentifier(it.value) }
+        is HandedOver -> items.all { Limits.isIdentifier(it.value) }
         is Ok, is Ping, is Pong, is Find, is WitnessReply, is Bye, is CanHold, is LockWaiting, is Subscribe -> true
     }
 
@@ -68,3 +71,5 @@ private fun isHost(host: String) =
     host.length in 1..253 && host.none { it.isWhitespace() || it.isISOControl() || it in "/\"@?#" }
 
 private const val MAX_MEMBERS = 9
+
+private const val MAX_HANDED_OVER_AT_ONCE = 100

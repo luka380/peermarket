@@ -78,7 +78,14 @@ class GroupKeeper(
             replica != null && replica.group.epoch >= newest.epoch -> {
                 behindSince -= shard
                 replica.tidy(EMPTY_LEASE_MS)
-                if (leaving || isInCharge(replica.group)) improve(replica.group)
+                val rank = replica.group.members.indexOfFirst { it.id == self.id }
+                val undecided = replica.undecidedSince?.let { runtime.now() - it } ?: 0
+                if (undecided > FINISH_AFTER_MS * (rank + 2)) {
+                    // Several members may see this. If all acted at once, they would only outbid each other.
+                    if (runtime.random.nextInt(replica.group.members.size) == 0) settle(replica.group)
+                } else if (leaving || isInCharge(replica.group)) {
+                    improve(replica.group)
+                }
             }
 
             self.id in newest && fetchState(newest) -> behindSince -= shard
@@ -110,7 +117,22 @@ class GroupKeeper(
         val members = plan(group, available, gone) ?: return
         val wanted =
             ShardGroup(group.shard, group.epoch + 1, members.sortedBy { Ring.distance(position, it.key) })
-        val next = register.decideNext(group, wanted) ?: return
+        val next = decideNext(group, wanted) ?: return
+        directory.learn(next)
+        announce(next)
+        finish(group, next)
+    }
+
+    private suspend fun decideNext(group: ShardGroup, wanted: ShardGroup): ShardGroup? =
+        register.decideNext(group, wanted, alive = group.members.count { !isGone(it.id) })
+
+    /**
+     * Whoever proposed the next group has died or was cut off before the decision. If the proposal stayed, it could be
+     * decided much later, when some of its members are long dead. So the group decides now: on this proposal if it may
+     * have been accepted by a majority, and otherwise to go on with the same members.
+     */
+    private suspend fun settle(group: ShardGroup) {
+        val next = decideNext(group, group.copy(epoch = group.epoch + 1)) ?: return
         directory.learn(next)
         announce(next)
         finish(group, next)
@@ -134,9 +156,9 @@ class GroupKeeper(
     }
 
     /** Steps 2 and 3 for the change from [old] to [next]. */
-    private suspend fun finish(old: ShardGroup, next: ShardGroup): Boolean {
+    private suspend fun finish(old: ShardGroup, next: ShardGroup) {
         // If the new group has itself been replaced already, then it has worked, and there is nothing left to do here.
-        if (next.epoch != old.epoch + 1) return false
+        if (next.epoch != old.epoch + 1) return
         val answers =
             overlay.askAll(old.members.map { it.id }, Seal(old.epoch, next)) { answers ->
                 val states = answers.mapNotNull { it.message as? ShardState }
@@ -144,20 +166,21 @@ class GroupKeeper(
             }
         val states = answers.mapNotNull { it.message as? ShardState }
         // Somebody who already works in the new group has everything. The others will ask for it.
-        if (states.any { it.group.epoch > old.epoch }) return true
-        if (states.size < old.majority) return false
+        if (states.any { it.group.epoch > old.epoch } || states.size < old.majority) return
         val state = merge(next, states)
-        val installed =
-            overlay.askAll(next.members.map { it.id }, Install(state), INSTALL_LIMIT_MS)
-        return installed.count { it.message is Ok } >= next.majority
+        overlay.askAll(next.members.map { it.id }, Install(state), INSTALL_LIMIT_MS)
     }
 
     private fun merge(next: ShardGroup, states: List<ShardState>): ShardState {
         val listings =
             states.flatMap { it.listings }.groupBy { it.listing.id }.values.map { copies -> copies.maxBy { it.ballot } }
         val waiting =
-            states.flatMap { it.waiting.entries }.groupBy({ it.key }, { it.value }).mapValues { (_, tickets) ->
-                tickets.flatten().groupBy { it.buyer }.values.map { it.max() }
+            states.flatMap { it.waiting.entries }.groupBy({ it.key }, { it.value }).mapValues { (_, waiters) ->
+                // The newest ticket of every buyer, and the latest sign of life. A dead one must not start afresh.
+                waiters.flatten().groupBy { it.ticket.buyer }.values.map { own ->
+                    val ticket = own.maxOf { it.ticket }
+                    own.filter { it.ticket == ticket }.minBy { it.silentMs }
+                }
             }
         return ShardState(next, listings, waiting)
     }

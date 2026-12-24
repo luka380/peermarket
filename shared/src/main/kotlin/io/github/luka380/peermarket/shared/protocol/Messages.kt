@@ -150,8 +150,12 @@ data class StateRequest(val shard: Int, val epoch: Long) : Message
 data class ShardState(
     val group: ShardGroup,
     val listings: List<StoredListing>,
-    val waiting: Map<ItemId, List<Ticket>> = emptyMap(),
+    val waiting: Map<ItemId, List<Waiter>> = emptyMap(),
 ) : Message
+
+/** A buyer that waits for a listing, and how long ago it has last said so. */
+@Serializable
+data class Waiter(val ticket: Ticket, val silentMs: Long)
 
 /** Compares what two members of the same group have stored. The key of [digests] is the shard. */
 @Serializable
@@ -228,7 +232,12 @@ data class Publication(val number: Long, val item: ItemId)
 @SerialName("NOTIFY")
 data class Notify(val publication: Publication) : Message
 
-/** A node that is about to stop gives its listings to the nodes that hold them. */
+/** An [owner] that is about to stop asks a node that holds these listings to continue to sell them. */
 @Serializable
 @SerialName("HAND_OVER")
-data class HandOver(val items: List<ItemId>) : Message
+data class HandOver(val owner: Peer, val items: List<ItemId>) : Message
+
+/** Those of the listings that certainly do not belong to the previous owner any more. */
+@Serializable
+@SerialName("HANDED_OVER")
+data class HandedOver(val items: List<ItemId>) : Message

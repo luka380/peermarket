@@ -36,6 +36,9 @@ class Overlay(
     private var lastId = 0L
     private val waiting = HashMap<Long, CompletableDeferred<Envelope>>()
 
+    /** Requests that this node is just working on. Repeated ones get the same answer when it is ready. */
+    private val inWork = HashSet<Pair<NodeId, Long>>()
+
     /** Sends a request, repeats it while there is no answer, and gives up after [timeoutMs]. */
     suspend fun ask(to: NodeId, message: Message, timeoutMs: Long = TIMEOUT_MS): Message? =
         if (to == self.id) {
@@ -108,10 +111,16 @@ class Overlay(
         clock.observe(envelope.lamport)
         onHeard(envelope.from)
         if (envelope.replyTo != null && waiting[envelope.replyTo]?.complete(envelope) == true) return
+        val request = envelope.from to envelope.id
+        if (!inWork.add(request)) return
         runtime.launch {
             val reply =
-                handle(envelope.from, envelope.message).let {
-                    if (it is Found) it.copy(hops = envelope.hops) else it
+                try {
+                    handle(envelope.from, envelope.message).let {
+                        if (it is Found) it.copy(hops = envelope.hops) else it
+                    }
+                } finally {
+                    inWork -= request
                 }
             if (reply != null) {
                 forward(envelope(envelope.from, Ring.keyOf(envelope.from.value), reply, replyTo = envelope.id))

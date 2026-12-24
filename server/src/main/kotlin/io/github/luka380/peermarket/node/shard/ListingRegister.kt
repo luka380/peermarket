@@ -103,23 +103,35 @@ class ListingRegister(
         update(item, REWRITE_LIMIT_MS, Attempt().also { it.sent = true }) { Change(it, Unit) }
     }
 
-    /** Lets the members of [group] agree on the group that follows it. Returns the decision, which may be another one. */
-    suspend fun decideNext(group: ShardGroup, wanted: ShardGroup): ShardGroup? {
+    /**
+     * Lets the members of [group], of which so many are [alive], agree on the group that follows it. Returns the decision,
+     * which may be another one.
+     */
+    suspend fun decideNext(group: ShardGroup, wanted: ShardGroup, alive: Int): ShardGroup? {
         val ballot = Ballot(group.epoch, ++lastRound, self)
-        val promises = ask(group, GroupPrepare(group.shard, ballot)).filterIsInstance<GroupPromise>()
+        // If a majority has accepted nothing so far, then no earlier proposal can have been decided.
+        val free = { answers: List<Message> -> answers.count { it is GroupPromise && it.group == null } }
+        val promises =
+            ask(group, GroupPrepare(group.shard, ballot)) { answers ->
+                free(answers) >= group.majority || answers.size >= maxOf(alive, group.majority)
+            }.filterIsInstance<GroupPromise>()
         if (promises.size < group.majority) return null
         val earlier = promises.filter { it.group != null }.maxByOrNull { it.ballot ?: Ballot.ZERO }?.group
-        val next = earlier ?: wanted
+        val next = if (earlier == null || free(promises) >= group.majority) wanted else earlier
         val accepted = ask(group, GroupAccept(ballot, next)).count { it is Ok }
         return next.takeIf { accepted >= group.majority }
     }
 
-    /** Asks all members until a majority agrees or enough have refused that it no longer can. */
-    private suspend fun ask(group: ShardGroup, request: Message): List<Message> {
+    /** Asks all members until there is [enough], which usually is a majority, or so many refuse that it cannot be. */
+    private suspend fun ask(
+        group: ShardGroup,
+        request: Message,
+        enough: (List<Message>) -> Boolean = { answers -> answers.count { it !is Refused } >= group.majority },
+    ): List<Message> {
         val answers =
             overlay.askAll(group.members.map { it.id }, request) { answers ->
                 val refused = answers.count { it.message is Refused }
-                answers.size - refused >= group.majority || refused > group.members.size - group.majority
+                refused > group.members.size - group.majority || enough(answers.map { it.message })
             }.map { it.message }
         for (refusal in answers.filterIsInstance<Refused>()) {
             refusal.group?.let(directory::learn)

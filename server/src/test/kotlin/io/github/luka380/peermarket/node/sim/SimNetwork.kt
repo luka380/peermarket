@@ -34,6 +34,7 @@ class SimNetwork(private val scope: CoroutineScope, private val random: Random) 
         internal val connections = ArrayList<End>()
 
         override suspend fun connect(host: String, port: Int): Connection? {
+            attempts += port
             delay(latency())
             val target = hosts[port]
             if (target == null || target.silent || !reaches(this, target)) {
@@ -93,6 +94,9 @@ class SimNetwork(private val scope: CoroutineScope, private val random: Random) 
     val hosts = HashMap<Int, Host>()
     var weather = Weather()
 
+    /** The ports to which somebody wanted to connect. */
+    val attempts = ArrayList<Int>()
+
     /** Ports of the hosts in each part of a split network. Hosts in different parts cannot reach each other. */
     var parts: List<Set<Int>> = emptyList()
 
@@ -112,8 +116,9 @@ class SimNetwork(private val scope: CoroutineScope, private val random: Random) 
         host.connections.toList().forEach { it.close() }
     }
 
-    private fun reaches(a: Host, b: Host): Boolean =
-        parts.isEmpty() || a === b || parts.any { a.port in it && b.port in it }
+    private fun reaches(a: Host, b: Host): Boolean = areConnected(a.port, b.port)
+
+    fun areConnected(a: Int, b: Int): Boolean = parts.isEmpty() || a == b || parts.any { a in it && b in it }
 
     /** The handshake is made before the simulated delays of a node begin, so nothing overtakes it. */
     private fun isGreeting(text: String) = text.startsWith("""{"type":""")

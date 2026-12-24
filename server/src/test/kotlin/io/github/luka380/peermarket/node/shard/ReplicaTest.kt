@@ -86,6 +86,7 @@ class ReplicaTest {
         assertEquals(Ok, replica.acceptGroup(GroupAccept(Ballot(3, 1, a), next)))
         assertEquals(next, assertIs<GroupPromise>(replica.prepareGroup(GroupPrepare(shard, Ballot(3, 2, b)))).group)
         assertEquals(Refusal.OLDER_BALLOT, refusal(replica.acceptGroup(GroupAccept(Ballot(3, 1, a), next))))
+        assertEquals(0, replica.undecidedSince)
     }
 
     @Test
@@ -102,5 +103,18 @@ class ReplicaTest {
         assertEquals(emptyList(), announce(b, 2))
         time += 2_000
         assertEquals(emptyList(), announce(a, 3), "the other one has not been heard of for too long")
+    }
+
+    @Test
+    fun `when the shard moves, a buyer that has died does not get more time`() {
+        replica.announce(LockAnnounce(shard, 3, bike, Ticket(1, a)), leaseMs = 1_000)
+        time += 900
+        val next = Replica(replica.seal().copy(group = ShardGroup(shard, 4, listOf(peer))), { time })
+
+        fun waiting() =
+            assertIs<LockWaiting>(next.announce(LockAnnounce(shard, 4, bike, Ticket(2, b)), leaseMs = 1_000)).tickets
+        assertEquals(listOf(Ticket(1, a)), waiting())
+        time += 200
+        assertEquals(emptyList(), waiting())
     }
 }

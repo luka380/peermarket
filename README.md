@@ -1,143 +1,211 @@
 # PeerMarket
 
-Decentralized peer-to-peer marketplace with sharded groups, a fair mutex per
-resource, simulated latency and a Compose desktop inspector.
+A marketplace without a server. Every program that takes part is a node, and the nodes store the listings, sell them, and
+keep the market alive among themselves. Any two of them can be killed at the same moment without a listing being lost, and
+nothing is ever sold twice, even if messages are lost or the network falls apart.
 
-## Modules
+It began as a university assignment on concurrent and distributed systems and was later completed and corrected.
 
-| Module | Purpose |
+![The desktop app with the ring of nodes, the attached node and the market](docs/screenshots/light.png)
+
+| Dark | A node has just crashed |
 |---|---|
-| `shared/`     | Wire protocol, UUIDv7 IDs, Lamport clock, common models. Used by both `server` and `desktopApp`. |
-| `server/`     | The node executable. Each running JVM = one node in the network. |
-| `desktopApp/` | Compose Multiplatform desktop inspector. Attaches to **one** node at a time via that node's `/control` WebSocket; the cluster never depends on it. |
+| ![The same window in dark colours](docs/screenshots/dark.png) | ![The crashed node is marked as suspected](docs/screenshots/failure.png) |
 
+## What it can do
+
+- list items, search the whole network by a part of the name, buy, and subscribe to the new listings of a seller
+- five copies of every listing, which move by themselves when nodes come, go or die
+- a fair queue for each item: whoever asks first buys first, also when somebody in the queue dies
+- detection of dead nodes in two phases, confirmed by another node, and takeover of what they were selling
+- messages travel through a self-organising ring: 256 nodes need 4.3 hops on average, with 17 neighbours each
+- a desktop app to watch and control a running network. The network does not need it
+
+```mermaid
+flowchart LR
+    subgraph ring[Network of equal nodes]
+        A((node)) --- B((node)) --- C((node)) --- D((node)) --- E((node)) --- A
+        A --- C
+        B --- D
+    end
+    N((newcomer)) -. 1 whom can I ask? .-> S[Bootstrap server]
+    N -. 2 joins there .-> C
+    P[Desktop app] --> G[Gateway] --> ring
+    T[Command line] --> A
 ```
-.
-├── shared/      common protocol, IDs, Lamport clock
-├── server/      node implementation (transport, shards, mutex, failure, …)
-├── desktopApp/  Compose desktop inspector (MVI: Intent/Action/Event/Reducer/SideEffect)
-└── docker/      12-node compose cluster + per-container IPs
-```
 
-## Running a quick two-node cluster + the GUI
+The bootstrap server only names one node to each newcomer. The gateway is needed only for the desktop app, and only if
+the nodes run in containers.
 
-Open four terminals at the repo root.
+## Trying it out
 
-**Terminal 1 — bootstrap server**
+You need Docker with Compose, and a shell (on Windows, WSL).
 
 ```bash
-./gradlew :server:run --args="--bootstrap 7000"
+./demo.sh start
 ```
 
-**Terminal 2 — node A**
+builds the images, creates a cluster key in `.env`, and starts a bootstrap server, eight nodes and the gateway. The first
+time takes some minutes. Then
 
 ```bash
-cat > node-a.env <<'EOF'
-LISTEN_PORT=7101
-CONTROL_PORT=7901
-BOOTSTRAP_HOST=127.0.0.1
-BOOTSTRAP_PORT=7000
-EOF
-./gradlew :server:run --args="node-a.env"
+./demo.sh tour
 ```
 
-**Terminal 3 — node B**
+shows what the cluster can do: it lists an item, searches for it, lets three nodes compete for it, kills the seller, waits
+for the takeover, and buys the rest. To do it yourself, at any node:
 
 ```bash
-cat > node-b.env <<'EOF'
-LISTEN_PORT=7102
-CONTROL_PORT=7902
-BOOTSTRAP_HOST=127.0.0.1
-BOOTSTRAP_PORT=7000
-EOF
-./gradlew :server:run --args="node-b.env"
+docker compose exec node-3 peermarket ctl list_item bike "Red Bike" 5
+docker compose exec node-5 peermarket ctl buy bike 2
+docker compose logs -f node-5
 ```
 
-**Terminal 4 — desktop inspector**
+`./demo.sh stop` removes everything again.
+
+### The desktop app
+
+With Java 21 installed, `./gradlew :desktopApp:run` opens the app. Choose *Docker gateway* and *Connect* for the demo
+cluster, or *Single node* and the control address of any node. It finds the others by itself. Click a node in the ring to
+attach to it. All commands are then carried out by that node.
+
+### Without Docker
+
+With Java 21 installed, build the program and start a bootstrap server and as many nodes as you like, each in its own
+terminal:
 
 ```bash
-./gradlew :desktopApp:run
+./gradlew :server:installDist
+export PATH="$PWD/server/build/install/peermarket/bin:$PATH"
+peermarket bootstrap 7000
 ```
-
-In the GUI, type `127.0.0.1` and `7901` then click **Attach** — you'll
-land on node A. The graph panel shows A and B as bubbles connected by
-an edge. The log panel scrolls the standardized tags.
-
-## Twelve-node Docker Compose cluster
-
-Each container takes its own IP on `10.55.0.0/24` so mDNS multicast
-works on Linux hosts (macOS Docker Desktop degrades to bootstrap-only —
-the system handles that transparently).
 
 ```bash
-docker compose -f docker/docker-compose.yml up --build
+cp node.env.example node.env
+LISTEN_PORT=7001 CONTROL_PORT=7901 peermarket
 ```
-
-Tail a single node:
 
 ```bash
-docker logs -f peermarket-node-01-1
+LISTEN_PORT=7002 CONTROL_PORT=7902 peermarket
 ```
 
-See [`docker/README.md`](docker/README.md) for tear-down and the
-macvlan-driver alternative.
+A node takes commands from its terminal, from a file (`peermarket node.env --commands file`), from
+`peermarket ctl --at 127.0.0.1:7902 <command>`, and from the desktop app.
 
-## End-to-end smoke walkthrough
+| Command | |
+|---|---|
+| `list_item <item_id> <name> <quantity>` | offer something. Names with spaces need quotes |
+| `search <part of a name>` | find listings in the whole network |
+| `buy <item_id> <quantity>` | buy something |
+| `subscribe <host:port>`, `unsubscribe <host:port>` | hear about new listings of a node |
+| `status` | this node, its neighbours, and what it stores |
+| `get [setting]`, `set <setting> <value>` | show or change settings while the node runs |
+| `stop` | hand everything over and leave the network |
 
-Use the GUI attached to node A unless otherwise noted.
+Nodes print what happens in lines like `[MARKET-BUY-SUCCESS] item_id:bike qty_bought:2 remaining_qty:3`, so scripts can
+follow. After `[MARKET-BUY-UNKNOWN]`, the node does not know yet whether the purchase went through. It finds out and prints
+the result. `[MUTEX-ABANDONED]` means that nothing was bought, because too few copies could be reached.
 
-### 1. Topology and `[SYS-NEIGHBORS]`
+## Configuration
 
-- Start the bootstrap + 2 nodes (or the 12-node compose cluster).
-- Each node terminal prints `[SYS-NEIGHBORS] my_id:… neighbors:…`.
-- The graph panel in the GUI mirrors this view.
+A node reads `node.env`, or the file named as its argument. Environment variables with the same names win. It does not
+start if a required setting is missing or a value makes no sense.
 
-### 2. `list_item` and `[MARKET-LIST]`
+| Setting | Default | |
+|---|---|---|
+| `LISTEN_PORT` | required | port for other nodes |
+| `BOOTSTRAP_HOST`, `BOOTSTRAP_PORT` | required for `bootstrap` | where to ask for a first contact |
+| `DISCOVERY` | `bootstrap` | any of `bootstrap`, `static` and `mdns` (local network), separated by commas |
+| `STATIC_PEERS` | required for `static` | nodes to try, as `host:port,host:port` |
+| `START_NETWORK` | `false` | `true` starts a new network. Needed at one node if there is no bootstrap server |
+| `NODE_NAME` | `node` | first part of the id |
+| `LISTEN_HOST` | `127.0.0.1` | `0.0.0.0` for other machines |
+| `ADVERTISE_HOST` | found out | address under which others reach this node |
+| `CLUSTER_KEY` | none | the same secret, of at least 16 characters, at every node |
+| `CONTROL_HOST`, `CONTROL_PORT` | `127.0.0.1`, `7901` | for the desktop app and `ctl`. Port `0` switches it off |
+| `REPLICAS` | `5` | copies of every listing, the same at every node |
+| `WEAK_FAIL_MS`, `STRONG_FAIL_MS` | `4000`, `10000` | silence until a node is suspected, and given up |
+| `SLOW_LINK_MS` | `500` | round trip above which a link is avoided |
+| `LATENCY_SIMULATE` | `true` | delays every message, for realistic tests on one machine |
+| `LATENCY_MIN_MS`, `LATENCY_MAX_MS`, `LATENCY_JITTER_MS` | `20`, `80`, `20` | how much |
 
-- In the GUI's **list_item** form: name = `Brz Telefon`, qty = `3`. Click **Publish**.
-- Watch the log panel for `[MARKET-LIST] item_id:… name:"Brz Telefon" qty:3`.
+The demo cluster reads `CLUSTER_KEY` (required) and `GATEWAY_PORT` (`7700`) from `.env`. The gateway itself takes
+`GATEWAY_SEEDS` (required, control addresses of some nodes), `GATEWAY_HOST` (`127.0.0.1`) and `GATEWAY_PORT` (`7700`).
 
-### 3. `search` and `[MARKET-SEARCH-RESULT]`
+## How it works
 
-- **Detach** from node A, **Attach** to node B (`127.0.0.1:7902`).
-- In the **search** form: `Telefon`. Click **Search**.
-- The log panel shows `[MARKET-SEARCH-RESULT] item_id:… name:"Brz Telefon" qty:3 owner_id:…` — proving the item published on A is reachable from B.
+In short; [docs/design.md](docs/design.md) explains each part and why it is right.
 
-### 4. `subscribe` and `[MARKET-NOTIFICATION]`
+- **Ring.** Nodes are placed on a ring (Chord) and know the nodes near them and some at growing distances. Messages take the
+  best known shortcut at every hop.
+- **Copies.** Each listing is stored by five nodes that follow from its id. A change counts once three of them have it
+  (Paxos). Two majorities always share a node, so no change is overlooked and late messages cannot undo anything.
+- **Fair queue.** Buyers of the same item ask each other for permission, ordered by logical time (Ricart-Agrawala). The queue
+  provides the order. That nothing is sold twice does not depend on it.
+- **Failures.** A node that is silent for 4 s is suspected, and another node is asked to check. After 10 s, and with
+  its confirmation, it is given up, its listings get a new owner, and new copies are made.
+- **Split network.** A listing can be sold only in the part that has three of its five copies. Afterwards the parts join again.
 
-- From node B's GUI: subscribe to A (host `127.0.0.1`, port `7102`).
-- Switch back to node A's GUI and publish another item.
-- Node B's terminal prints `[MARKET-NOTIFICATION] node:… posted item_id:…`.
+Measured with simulated networks (`./gradlew :server:measureHops`), 500 random lookups each:
 
-### 5. Mutex + `buy` and `[MUTEX-*]` / `[MARKET-BUY-*]`
+| Nodes | Hops, average / most | Neighbours, average / most | Traffic through the busiest node |
+|---:|---:|---:|---:|
+| 8 | 1.75 / 3 | 6.5 / 7 | 14.5 % |
+| 16 | 2.30 / 4 | 9.3 / 13 | 7.7 % |
+| 32 | 2.78 / 5 | 11.5 / 17 | 5.1 % |
+| 64 | 3.44 / 6 | 13.3 / 28 | 3.5 % |
+| 128 | 3.79 / 7 | 15.4 / 34 | 1.8 % |
+| 256 | 4.29 / 7 | 17.3 / 38 | 1.0 % |
 
-- Open node A's terminal. Note the `item_id` from a `[MARKET-LIST]` line.
-- Attach two GUIs to two different nodes (e.g., A and B). Each fires `buy <item_id> 2` (use a third node if you want a third concurrent buyer).
-- The buyer terminals show `[MUTEX-REQUEST]`, then `[MUTEX-ACQUIRED]`, then exactly one `[MARKET-BUY-SUCCESS]` and the others `[MARKET-BUY-FAIL] reason:OUT_OF_STOCK`, all between their own `[MUTEX-ACQUIRED]` and `[MUTEX-RELEASED]`.
-- The item's stock never goes negative. This is enforced by `PerItemLockState` (Ricart‑Agrawala) and verified by `ConcurrentBuyIT`.
-
-### 6. Failure detection + backup takeover
-
-- With node A holding subscribers and primary items, kill it: in the GUI attached to a sibling, select A and press **Kill selected node** (or run `kill -9` on the A process).
-- The surviving terminals print `[SYS-WEAK-FAIL] node:A`, then (after witness confirmation and the strong-fail window) `[SYS-STRONG-FAIL] node:A`, then `[SYS-BACKUP-TAKEOVER] node:A item_ids:…`.
-- Run another `search` from any survivor — the items previously owned by A are still returned.
-
-### 7. Simulated latency
-
-- In the GUI, tap a node bubble to select it; a slider appears with the simulated latency for the edge to that peer.
-- Drag the slider; the value is pushed to the attached node via `SET_SIMULATED_LATENCY` and applied to the next outbound frame to that peer.
-- Watch the log panel for new gossip / heartbeat round trips with the new delay.
+Twice as many nodes cost about half a hop and two neighbours more. No node becomes a bottleneck.
 
 ## Tests
 
-```bash
-./gradlew :server:test :shared:jvmTest --no-daemon
-```
+You need Java 21. Nothing opens a window or needs a display.
 
-Covers:
+| Command | |
+|---|---|
+| `./gradlew build` | formatting, compilation without warnings, and all tests, in about four minutes |
+| `./gradlew :server:chaos` | the random test with 200 seeds. `-Pruns=1000 -Pfirst=5000` for others |
+| `./gradlew :server:chaos -Pseed=7` | exactly one run again, to look into a failure |
+| `./gradlew :server:measureHops` | the table above |
 
-- Format pinning for every `[…]` tag (`MarketLoggerTest`).
-- Sharding (`ShardOfTest`, `ShardMembershipStoreTest`, `InitialAssignmentTest`, `ItemStoreTest`, `ReplicationTest`, `ReadRepairTest`).
-- Real-socket integration tests (`LinkManagerIT`, `BootstrapIT`, `RingFormationIT`, `ShardManagerIT`, `MarketEndToEndIT`).
-- Failure pipeline (`FailureDetectorTest`, `MembershipUpdaterTest`, `TakeoverEmitterTest`, `RecruiterTest`, `FailureEndToEndIT`).
-- Mutex correctness (`LockResponderTest`, `BuyOriginatorTest`, `ConcurrentBuyIT` — proves stock never goes negative under concurrent buys).
+The most important one is the random test. It runs complete clusters in simulated time, in which nodes buy from each other
+while others are killed, frozen, stopped and started, and while the network splits and loses, repeats and reorders
+messages. Then it compares every answer that any buyer received with a simple model of a market. Other tests kill the
+buyer, the seller or a replica before each single message of a purchase, use real sockets, and operate the whole desktop
+app. GitHub Actions runs them all, and the demo.
+
+## Code
+
+| Module | |
+|---|---|
+| `shared` | messages, identifiers and the client for the control connection |
+| `server` | a node, the bootstrap server and the `peermarket` command |
+| `harness` | the gateway into a cluster in containers |
+| `desktopApp` | the desktop app, with Compose |
+
+Written in Kotlin for Java 21, with coroutines, Ktor and Compose.
+
+## Limits
+
+- **Everything is in memory.** When the last nodes stop, the market is gone.
+- **Two deaths at once** are survived with five or more nodes, one with three or four. With two nodes, neither can sell
+  without the other, nor be sure that it is dead. After deaths, the network needs up to a minute to restore the copies.
+- **The first seconds.** The first node is alone with everything until a second one has copies. If it dies before,
+  start again.
+- **Nodes trust each other.** Whoever knows the cluster key can change everything, and without a key that is everybody who
+  can reach a node. With a key, messages cannot be forged, but they are not encrypted. Use a VPN between machines.
+- **The control connection has no password.** It accepts only this machine, and should stay that way.
+- **Waiting instead of guessing.** Without a majority of its copies, an item cannot be bought, and an unclear purchase stays
+  unclear until there is one again.
+- **Two networks stay two.** If the bootstrap server forgets its contacts, the next newcomer starts a second network,
+  and the two never merge. Start it with a file (`peermarket bootstrap 7000 contacts`), as the demo does.
+- **Size.** A shard holds at most 2,000 listings, so the market about 100,000. A search shows at most 500 per node.
+- After a split, a listing that was taken over stays with its new owner, even if the old one returns.
+- There is no money in it: buying lowers a number.
+
+## Author
+
+Luka Savic. The assignment came from a course on concurrent and distributed systems. The ideas are from the papers on Chord
+(Stoica et al.), Paxos (Lamport), CASPaxos (Rystsov), and mutual exclusion (Ricart and Agrawala).

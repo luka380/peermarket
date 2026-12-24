@@ -4,6 +4,7 @@ import io.github.luka380.peermarket.shared.NodeId
 import kotlinx.coroutines.delay
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -17,6 +18,7 @@ class ChaosTest {
         private val random = cluster.random
         private val waitingBuyers = Regex(""""tickets":\[[^]]*]""")
         private val offers = ArrayList<Offer>()
+        private val owners = Owners()
         private val quantities = HashMap<NodeId, MutableList<Int>>()
 
         /** Listings that nobody buys. They only make it harder to leave, and to replace a dead node. */
@@ -30,6 +32,7 @@ class ChaosTest {
 
         suspend fun run() =
             with(cluster) {
+                network.watch = owners::onSend
                 if (random.nextInt(3) == 0) breakMutex()
                 enterTogether(List(random.nextInt(6, 11)) { create() })
                 live(steps)
@@ -225,7 +228,7 @@ class ChaosTest {
                 )
             }
             checkMany()
-            checkTakeovers()
+            assertNull(owners.mistake(lines.map { it.text }))
             checkEntrance()
             val answers = purchases.groupingBy { it.answer::class.simpleName }.eachCount()
             val unclear = lines.count { it.text.startsWith("[MARKET-BUY-UNKNOWN]") }
@@ -240,20 +243,6 @@ class ChaosTest {
             assertEquals(emptySet(), result.listings.map { it.owner.id }.toSet() - alive, "owners that have ended")
         }
 
-        /** Whoever takes over a listing says so once. Only an owner that got it back can lose it a second time. */
-        private fun SimCluster.checkTakeovers() {
-            val taken =
-                lines.filter { it.text.startsWith("[SYS-BACKUP-TAKEOVER]") }.flatMap { line ->
-                    val previous = line.text.substringAfter("node:").substringBefore(' ')
-                    line.text.substringAfter("item_ids:").split(',').map { Triple(it, previous, line.node.value) }
-                }
-            for ((change, times) in taken.groupingBy { it.first to it.second }.eachCount()) {
-                val (item, previous) = change
-                val gained = taken.count { it.first == item && it.third == previous }
-                assertTrue(times <= 1 + gained, "$item was taken over from $previous $times times")
-            }
-        }
-
         /** All are in one network again, and newcomers still find it. */
         private suspend fun SimCluster.checkEntrance() {
             enterTogether(listOf(create()), limitMs = 30_000)
@@ -265,13 +254,8 @@ class ChaosTest {
     fun `answers are right whatever happens`() {
         val single = System.getProperty("chaos.seed")?.toLong()
         val first = System.getProperty("chaos.first", "1").toLong()
-        val seeds = if (single !=
-            null
-        ) {
-            listOf(single)
-        } else {
-            List(System.getProperty("chaos.runs", "15").toInt()) { first + it }
-        }
+        val runs = System.getProperty("chaos.runs", "15").toInt()
+        val seeds = if (single == null) List(runs) { first + it } else listOf(single)
         val steps = System.getProperty("chaos.steps", "60").toInt()
         val failed = ArrayList<Long>()
         for (seed in seeds) {

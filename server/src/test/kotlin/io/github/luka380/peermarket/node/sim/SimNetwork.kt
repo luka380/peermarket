@@ -58,6 +58,7 @@ class SimNetwork(private val scope: CoroutineScope, private val random: Random) 
         private val inbox = Channel<String>(Channel.UNLIMITED)
 
         override suspend fun send(text: String) {
+            watch(text)
             onSend(host, text)
             if (!host.running || !reaches(host, other.host) || random.nextDouble() < weather.loss) return
             val copies = if (random.nextDouble() < weather.duplicates) 2 else 1
@@ -102,6 +103,9 @@ class SimNetwork(private val scope: CoroutineScope, private val random: Random) 
 
     /** Called for every text before it is sent, for tests that stop a node at an exact point. */
     var onSend: (Host, String) -> Unit = { _, _ -> }
+
+    /** Called for every text too, for a judge that sees everything. */
+    var watch: (String) -> Unit = {}
 
     /** Changes texts on their way, for a network that lies. */
     var falsify: (String) -> String = { it }

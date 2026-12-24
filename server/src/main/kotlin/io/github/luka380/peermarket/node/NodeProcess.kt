@@ -45,7 +45,13 @@ class NodeProcess(
             config.controlPort,
         )
     val node = MarketNode(self, config.settings, runtime, network, config.replicas, config.clusterKey)
-    private val runner = CommandRunner(node, runtime, onStop)
+    private val runner =
+        CommandRunner(node, runtime) {
+            runtime.launch {
+                entrance.leave()
+                onStop()
+            }
+        }
     private val peers = PeerServer(config.listenHost, config.listenPort, node::accept)
     private val control =
         if (config.controlPort == 0) {
@@ -56,6 +62,9 @@ class NodeProcess(
     private val local =
         if (DiscoveryMethod.MDNS in config.discovery) LocalDiscovery(config.advertisedHost) else null
 
+    private val entrance =
+        Entrance(config, node, runtime, config.bootstrap?.let(::BootstrapClient), local) { randomHex(8) }
+
     /** Opens the ports, joins the network and then runs [commands]. */
     fun start(commands: List<String> = emptyList()) {
         peers.start()
@@ -64,15 +73,15 @@ class NodeProcess(
         if (config.clusterKey == null && config.listenHost != "127.0.0.1") {
             node.log.node("no CLUSTER_KEY is set, so every program that reaches this port can join")
         }
+        runner.start()
         runtime.launch {
-            Entrance(config, node, config.bootstrap?.let(::BootstrapClient), local) { randomHex(8) }.enter()
-            runner.start()
+            entrance.enter()
             commands.forEach { runner.run(it) }
         }
     }
 
-    /** Runs a command that somebody has typed. Before the node has joined, commands wait. */
-    fun type(line: String) = runtime.launch { runner.run(line) }
+    /** Runs a command that somebody has typed, after all earlier ones. */
+    fun type(line: String) = runtime.launch { runner.run(line, patient = true) }
 
     /** Ends everything at once, without telling the other nodes. */
     override fun close() {

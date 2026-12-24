@@ -3,68 +3,33 @@ package io.github.luka380.peermarket.node.discovery
 import io.github.luka380.peermarket.node.config.Address
 import io.github.luka380.peermarket.node.config.ConfigError
 import kotlinx.coroutines.runBlocking
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.net.Socket
 import java.nio.file.Path
+import kotlin.io.path.createDirectory
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertIs
 import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
+/** The bootstrap server with real sockets and a real file. */
 class BootstrapServerTest {
-    private val a = Contact("10.0.0.1", 1)
-    private val b = Contact("10.0.0.2", 2)
-    private var time = 0L
-    private val unreachable = HashSet<Contact>()
+    private val self = Contact("127.0.0.1", 9)
+    private val printed = ArrayList<String>()
 
-    private fun <T> withServer(file: Path? = null, block: suspend (BootstrapServer) -> T): T =
-        BootstrapServer("127.0.0.1", 0, file, { time }, { it !in unreachable }).use { runBlocking { block(it) } }
-
-    @Test
-    fun `only one of the first nodes starts the network`() =
-        withServer { server ->
-            assertEquals(StartNetwork, server.answer(Join()))
-            assertEquals(Wait, server.answer(Join()))
-            time += 11_000
-            assertEquals(StartNetwork, server.answer(Join()), "the first one has never come back")
-            server.answer(Register(a))
-            assertEquals(Referral(a), server.answer(Join()))
+    private fun <T> withServer(file: Path? = null, block: suspend (BootstrapServer, BootstrapClient) -> T): T =
+        BootstrapServer("127.0.0.1", 0, file, printed::add).use { server ->
+            server.start()
+            runBlocking { block(server, BootstrapClient(Address("127.0.0.1", server.port))) }
         }
 
-    @Test
-    fun `newcomers get one contact, and not always the same`() =
-        withServer { server ->
-            server.answer(Register(a))
-            server.answer(Register(b))
-            assertEquals(setOf(a, b), List(100) { assertIs<Referral>(server.answer(Join())).contact }.toSet())
-        }
-
-    @Test
-    fun `a contact is only forgotten if the server cannot reach it either`() =
-        withServer { server ->
-            server.answer(Register(a))
-            assertEquals(Referral(a), server.answer(Join(failed = listOf(a))), "the newcomer may be mistaken")
-            unreachable += a
-            assertEquals(StartNetwork, server.answer(Join(failed = listOf(a))))
-        }
-
-    @Test
-    fun `after a restart it still knows the network`() {
+    private fun withFolder(block: (Path) -> Unit) {
         val folder = createTempDirectory()
-        val file = folder.resolve("contacts")
         try {
-            withServer(file) { it.answer(Register(a)) }
-            withServer(file) { server ->
-                assertEquals(Referral(a), server.answer(Join()))
-                unreachable += a
-                assertEquals(StartNetwork, server.answer(Join(failed = listOf(a))))
-            }
-            withServer(file) { assertEquals(StartNetwork, it.answer(Join()), "it has forgotten the dead one for good") }
-            file.writeText("nonsense")
-            assertFailsWith<ConfigError> { withServer(file) {} }
+            block(folder)
         } finally {
             folder.toFile().deleteRecursively()
         }
@@ -72,10 +37,9 @@ class BootstrapServerTest {
 
     @Test
     fun `it answers over the network and survives nonsense`() =
-        withServer { server ->
-            server.start()
-            val client = BootstrapClient(Address("127.0.0.1", server.port))
-            assertTrue(client.register(a))
+        withServer { server, client ->
+            val contact = Contact("127.0.0.1", 1)
+            assertEquals(Registered, client.ask(Register(contact, "net")))
             for (nonsense in listOf("hello\n", "{\"type\":\"JOIN\",\"failed\":7}\n", "x".repeat(20_000) + "\n")) {
                 Socket("127.0.0.1", server.port).use { socket ->
                     socket.soTimeout = 5_000
@@ -84,13 +48,52 @@ class BootstrapServerTest {
                     assertEquals(-1, answer, "no answer to $nonsense")
                 }
             }
-            assertEquals(Referral(a), client.join(emptyList()))
+            assertEquals(Referral(contact), client.ask(Join(self)))
         }
 
     @Test
-    fun `a missing server is no reason to fail`() =
-        runBlocking {
-            val port = withServer { it.port }
-            assertNull(BootstrapClient(Address("127.0.0.1", port)).join(emptyList()))
+    fun `it looks for itself, and tells a closed port from a silent machine`() =
+        withServer { _, client ->
+            val closed = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { Contact("127.0.0.1", it.localPort) }
+            client.ask(Register(closed, "net"))
+            assertEquals(StartNetwork, client.ask(Join(self, listOf(closed))))
+            // Accepts connections and then says nothing, like a process that has been stopped for a while.
+            ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { silent ->
+                val contact = Contact("127.0.0.1", silent.localPort)
+                client.ask(Register(contact, "net"))
+                assertEquals(Unreachable(1), client.ask(Join(self, listOf(contact))))
+            }
+            assertEquals(1, printed.count { "none of the 1 known nodes can be reached" in it })
         }
+
+    @Test
+    fun `after a restart it still knows the network`() =
+        withFolder { folder ->
+            val file = folder.resolve("contacts")
+            val contact = Contact("127.0.0.1", 1)
+            withServer(file) { _, client -> client.ask(Register(contact, "net")) }
+            withServer(file) { _, client -> assertEquals(Referral(contact), client.ask(Join(self))) }
+            file.writeText("nonsense")
+            assertFailsWith<ConfigError> { withServer(file) { _, _ -> } }
+        }
+
+    @Test
+    fun `a file that cannot be written is reported, at the start and later`() =
+        withFolder { folder ->
+            val error = assertFailsWith<ConfigError> { withServer(folder.resolve("missing/contacts")) { _, _ -> } }
+            assertEquals("${folder.resolve("missing/contacts")} cannot be written: NoSuchFileException", error.message)
+
+            val inside = folder.resolve("inside").createDirectory()
+            withServer(inside.resolve("contacts")) { _, client ->
+                inside.toFile().deleteRecursively()
+                repeat(2) { assertEquals(Registered, client.ask(Register(Contact("127.0.0.1", 1), "net"))) }
+            }
+            assertEquals(1, printed.count { "cannot be written, so the contacts are lost with a restart" in it })
+        }
+
+    @Test
+    fun `a missing server is no reason to fail`() {
+        val port = withServer { server, _ -> server.port }
+        assertNull(runBlocking { BootstrapClient(Address("127.0.0.1", port)).ask(Join(self)) })
+    }
 }

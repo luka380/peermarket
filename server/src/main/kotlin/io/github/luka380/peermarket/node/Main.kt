@@ -8,6 +8,7 @@ import io.github.luka380.peermarket.node.discovery.BootstrapServer
 import io.github.luka380.peermarket.shared.control.ControlAddress
 import kotlinx.coroutines.runBlocking
 import java.net.BindException
+import java.net.UnknownHostException
 import java.nio.file.Path
 import kotlin.concurrent.thread
 import kotlin.io.path.exists
@@ -35,7 +36,15 @@ fun main(arguments: Array<String>) {
     } catch (e: ConfigError) {
         fail(e.message.orEmpty())
     } catch (e: BindException) {
-        fail("a port is already in use: ${e.message}")
+        fail(
+            if ("in use" in e.message.orEmpty()) {
+                "a port is already in use: ${e.message}"
+            } else {
+                "cannot listen there, because it is not an address of this machine: ${e.message}"
+            },
+        )
+    } catch (e: UnknownHostException) {
+        fail("there is no host named ${e.message}")
     }
 }
 
@@ -49,7 +58,9 @@ private fun runBootstrap(arguments: List<String>) {
     val text = arguments.first()
     val address =
         Address.parse(if (':' in text) text else "127.0.0.1:$text") ?: throw ConfigError("$text is not an address")
-    BootstrapServer(address.host, address.port, arguments.getOrNull(1)?.let(Path::of)).start()
+    BootstrapServer(address.host, address.port, arguments.getOrNull(1)?.let(Path::of), {
+        println("[NODE] $it")
+    }).start()
     println("[NODE] bootstrap server listens on $address")
 }
 

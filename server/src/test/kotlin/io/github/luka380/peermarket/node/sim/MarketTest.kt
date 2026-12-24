@@ -1,5 +1,6 @@
 package io.github.luka380.peermarket.node.sim
 
+import io.github.luka380.peermarket.shared.Shards
 import kotlinx.coroutines.delay
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -119,6 +120,22 @@ class MarketTest {
             assertTrue(missing > 0, "alone it cannot know everything")
             nodes[2].run("search bike")
             assertTrue(nodes[2].lines.any { it.startsWith("[MARKET-SEARCH-RESULT] item_id:bike name:\"bike\" qty:5 ") })
+        }
+
+    @Test
+    fun `one copy is not enough for a complete search, because it may be old`() =
+        simulate(seed = 6) {
+            val nodes = start(5)
+            settle(20_000)
+            nodes[0].run("list_item bike bike 9")
+            settle(5_000)
+            // With five nodes, everybody has a copy of everything.
+            val lonely = nodes[4]
+            split(listOf(lonely), nodes - lonely)
+            nodes[1].run("buy bike 4")
+            val result = lonely.node.search.find("bike")
+            assertEquals(9, result.listings.single().remaining, "it cannot know of the purchase")
+            assertEquals((0 until Shards.COUNT).toSet(), result.missingShards, "so it must not say it is sure")
         }
 
     @Test

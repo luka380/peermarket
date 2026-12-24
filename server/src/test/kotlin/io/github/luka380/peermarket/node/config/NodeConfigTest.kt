@@ -43,6 +43,9 @@ class NodeConfigTest {
         assertEquals("REPLICAS must be a number from 1 to 7", problem("REPLICAS" to "0"))
         assertEquals("START_NETWORK must be true or false", problem("START_NETWORK" to "yes"))
         assertEquals("DISCOVERY can contain bootstrap, static and mdns, but not dns", problem("DISCOVERY" to "dns"))
+        assertEquals("DISCOVERY names no method: bootstrap, static or mdns", problem("DISCOVERY" to ","))
+        assertEquals("LISTEN_HOST: there is no host named no.invalid", problem("LISTEN_HOST" to "no.invalid"))
+        assertEquals("CONTROL_HOST: there is no host named no.invalid", problem("CONTROL_HOST" to "no.invalid"))
         assertEquals("CLUSTER_KEY needs at least 16 characters", problem("CLUSTER_KEY" to "short"))
         assertEquals("failure.strongMs must be larger than failure.weakMs", problem("STRONG_FAIL_MS" to "4000"))
         assertEquals(

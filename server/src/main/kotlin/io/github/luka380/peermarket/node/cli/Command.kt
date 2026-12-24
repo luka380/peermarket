@@ -7,6 +7,9 @@ import io.github.luka380.peermarket.shared.Limits
 class CommandError(message: String) : Exception(message)
 
 sealed interface Command {
+    /** Whether the other nodes have to help. The rest works even before the node has found them. */
+    val needsNetwork: Boolean get() = this is ListItem || this is Search || this is Subscribe || this is Buy
+
     data class ListItem(val item: ItemId, val name: String, val quantity: Int) : Command
 
     data class Search(val text: String) : Command

@@ -14,24 +14,53 @@ import kotlinx.coroutines.ensureActive
  * by the desktop app. So the lines they print do not mix.
  */
 class CommandRunner(private val node: MarketNode, private val runtime: NodeRuntime, private val onStop: () -> Unit) {
-    private class Entry(val line: String, val finished: CompletableDeferred<String?>)
+    private class Entry(val line: String, val onStart: () -> Unit, val finished: CompletableDeferred<String?>)
 
     private val queue = Channel<Entry>(QUEUE_SIZE)
     private var unsettled: ItemId? = null
+    private var stopped = false
+    private var waiting = false
 
     fun start() {
-        runtime.launch { for (entry in queue) entry.finished.complete(execute(entry.line)) }
+        runtime.launch {
+            for (entry in queue) {
+                entry.onStart()
+                entry.finished.complete(execute(entry.line))
+            }
+        }
     }
 
-    /** Waits for its turn, carries out [line], and returns what was wrong with it, or null. */
-    suspend fun run(line: String): String? {
-        val entry = Entry(line, CompletableDeferred())
-        if (queue.trySend(entry).isFailure) return "too many commands are waiting".also { node.log.error(it) }
+    /**
+     * Waits for its turn, carries out [line], and returns what was wrong with it, or null. If the node has not joined a
+     * network yet, or too many commands are waiting already, a [patient] one waits for that too, and others are refused.
+     */
+    suspend fun run(line: String, patient: Boolean = false, onStart: () -> Unit = {}): String? {
+        if (!node.joined && needsNetwork(line)) {
+            if (!patient) return "this node has not joined a network yet".also { node.log.error(it) }
+            // It does not wait in the queue, where it would be in the way of commands that work already.
+            if (!waiting) node.log.node("waiting until this node has joined a network")
+            waiting = true
+            node.awaitJoined()
+        }
+        val entry = Entry(line, onStart, CompletableDeferred())
+        if (patient) {
+            queue.send(entry)
+        } else if (queue.trySend(entry).isFailure) {
+            return "too many commands are waiting".also { node.log.error(it) }
+        }
         return entry.finished.await()
     }
 
+    private fun needsNetwork(line: String): Boolean =
+        try {
+            Command.parse(line).needsNetwork
+        } catch (_: CommandError) {
+            false
+        }
+
     private suspend fun execute(line: String): String? =
         try {
+            if (stopped) throw CommandError("this node has stopped, so it no longer carries out: $line")
             execute(Command.parse(line))
             null
         } catch (e: CommandError) {
@@ -84,6 +113,7 @@ class CommandRunner(private val node: MarketNode, private val runtime: NodeRunti
             Command.Help -> Command.HELP.lines().forEach(node.log::print)
 
             Command.Stop -> {
+                stopped = true
                 node.leave()
                 onStop()
             }

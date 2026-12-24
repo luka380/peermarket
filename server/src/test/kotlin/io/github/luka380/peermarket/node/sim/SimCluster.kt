@@ -3,7 +3,9 @@ package io.github.luka380.peermarket.node.sim
 import io.github.luka380.peermarket.node.MarketNode
 import io.github.luka380.peermarket.node.NodeRuntime
 import io.github.luka380.peermarket.node.cli.CommandRunner
+import io.github.luka380.peermarket.node.config.NodeConfig
 import io.github.luka380.peermarket.node.config.Settings
+import io.github.luka380.peermarket.node.discovery.Entrance
 import io.github.luka380.peermarket.shared.ItemId
 import io.github.luka380.peermarket.shared.Listing
 import io.github.luka380.peermarket.shared.NodeId
@@ -38,6 +40,8 @@ class SimCluster(private val test: TestScope, seed: Long, private val replicas: 
     val network = SimNetwork(scope, random)
     val lines = ArrayList<Line>()
     val nodes = ArrayList<SimNode>()
+    val bootstrap = SimBootstrap(this)
+    private var networks = 0
     private var lastPort = 7000
     private var crash: Throwable? = null
 
@@ -57,13 +61,24 @@ class SimCluster(private val test: TestScope, seed: Long, private val replicas: 
             MarketNode(Peer(NodeId(name), "sim", port), settings, runtime, host, replicas).also {
                 it.log.listen { text -> this@SimCluster.lines.add(Line(now, it.self.id, text)) }
             }
-        private val runner = CommandRunner(node, runtime) { kill(silent = false) }.also { it.start() }
+        private val entrance =
+            Entrance(config, node, runtime, bootstrap.clientFor { port }, null) { "sim-${++networks}" }
+        private val runner =
+            CommandRunner(node, runtime) {
+                runtime.launch {
+                    entrance.leave()
+                    kill(silent = false)
+                }
+            }.also { it.start() }
         val id: NodeId get() = node.self.id
         val lines: List<String> get() = this@SimCluster.lines.filter { it.node == id }.map { it.text }
 
         init {
             network.hosts[port] = host
         }
+
+        /** Finds the network by way of the bootstrap server, as a real node does. */
+        fun enter(): Job = runtime.launch { entrance.enter() }
 
         /** The process ends without a word. If [silent], the machine is gone too, and connections just hang. */
         fun kill(silent: Boolean = random.nextBoolean()) {
@@ -100,8 +115,27 @@ class SimCluster(private val test: TestScope, seed: Long, private val replicas: 
 
     fun create(): SimNode = SimNode(++lastPort).also { nodes += it }
 
-    /** Starts a node at the address of one that has ended. As in reality, it gets a new id. */
-    suspend fun restart(old: SimNode): SimNode = join(SimNode(old.port, "${old.id}-again").also { nodes += it })
+    /** Creates a node at the address of one that has ended. As in reality, it gets a new id. */
+    fun again(old: SimNode): SimNode {
+        val generation = nodes.count { it.port == old.port }
+        return SimNode(old.port, "n${old.port}-$generation").also { nodes += it }
+    }
+
+    suspend fun restart(old: SimNode): SimNode = join(again(old))
+
+    /** Starts nodes that find each other only through the bootstrap server. */
+    suspend fun enterTogether(entering: List<SimNode>, limitMs: Long = 120_000) {
+        entering.forEach { it.enter() }
+        waitUntilJoined(entering, limitMs)
+    }
+
+    suspend fun waitUntilJoined(entering: List<SimNode>, limitMs: Long = 120_000) {
+        val deadline = now + limitMs
+        while (!entering.all { it.node.joined || !it.host.running }) {
+            if (now > deadline) throw AssertionError("not joined: ${entering.filter { !it.node.joined }.map { it.id }}")
+            delay(200)
+        }
+    }
 
     /** Adds a node by way of a random member. */
     suspend fun join(node: SimNode = create()): SimNode {
@@ -112,10 +146,6 @@ class SimCluster(private val test: TestScope, seed: Long, private val replicas: 
         }
     }
 
-    fun joinLater() {
-        test.backgroundScope.launch { join() }
-    }
-
     suspend fun joinTogether(count: Int): List<SimNode> = List(count) { test.async { join() } }.awaitAll()
 
     suspend fun settle(milliseconds: Long = 15_000) {
@@ -123,8 +153,12 @@ class SimCluster(private val test: TestScope, seed: Long, private val replicas: 
         crash?.let { throw AssertionError("a node has crashed", it) }
     }
 
-    fun split(vararg parts: Collection<SimNode>) {
-        network.parts = parts.map { part -> part.map { it.port }.toSet() }
+    /** Cuts the network into [parts]. The bootstrap server is in the one with the number [bootstrapIn]. */
+    fun split(vararg parts: Collection<SimNode>, bootstrapIn: Int = 0) {
+        network.parts =
+            parts.mapIndexed { i, part ->
+                part.map { it.port }.toSet() + if (i == bootstrapIn) setOf(SimBootstrap.PORT) else emptySet()
+            }
     }
 
     fun heal() {
@@ -145,6 +179,10 @@ class SimCluster(private val test: TestScope, seed: Long, private val replicas: 
 
     fun close() = scope.cancel()
 }
+
+/** The simulated nodes bring their own addresses. Only the ways into the network matter here. */
+private val config =
+    NodeConfig.parse(mapOf("LISTEN_PORT" to "1", "BOOTSTRAP_HOST" to "127.0.0.1", "BOOTSTRAP_PORT" to "1"))
 
 /** Runs [body] with a cluster in simulated time. */
 fun simulate(seed: Long = 1, replicas: Int = 5, body: suspend SimCluster.() -> Unit) =

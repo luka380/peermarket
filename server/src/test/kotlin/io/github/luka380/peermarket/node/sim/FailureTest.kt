@@ -132,13 +132,52 @@ class FailureTest {
         }
 
     @Test
+    fun `a move of a shard that was interrupted is not completed much later with nodes that are dead by then`() {
+        for (step in 1..8) {
+            simulate(seed = step.toLong()) {
+                val nodes = start(6)
+                settle(20_000)
+                repeat(5) { nodes[0].run("list_item item-$it item-$it 5") }
+                // The newcomer dies, and whoever proposes to move a shard to it is cut off just then, so only some hear it.
+                var newcomer: SimCluster.SimNode? = null
+                var sent = 0
+                network.onSend = { host, text ->
+                    if (""""type":"GROUP_ACCEPT"""" in text && ++sent == step) {
+                        val proposer = this.nodes.first { it.host === host }
+                        newcomer = this.nodes.last().also { if (it !== proposer) it.kill(silent = true) }
+                        split(listOf(proposer), this.nodes - proposer)
+                    }
+                }
+                join()
+                settle(6_000)
+                heal()
+                settle(90_000)
+                val dead = newcomer!!.id.value
+                var revived = 0
+                network.onSend = { _, text ->
+                    if (""""type":"GROUP_ACCEPT"""" in text && dead in text) revived++
+                }
+                // More moves, during which two more nodes die.
+                joinTogether(2)
+                delay(step * 100L)
+                running.shuffled(random).take(2).forEach { it.kill(silent = true) }
+                settle(60_000)
+                val result = running.first().node.search.find("item")
+                assertEquals(0, revived, "step $step: a proposal with a dead node")
+                assertEquals(emptySet(), result.missingShards, "step $step")
+                assertEquals(5, result.listings.size, "step $step")
+            }
+        }
+    }
+
+    @Test
     fun `nodes can come and go at the same time`() =
         simulate(seed = 10) {
-            val nodes = start(8)
+            val nodes = List(8) { create() }.also { enterTogether(it) }
             settle()
             repeat(8) { nodes[it].run("list_item item-$it item-$it 5") }
             repeat(4) {
-                joinLater()
+                create().enter()
                 running.first { node -> !node.leaving }.leave()
                 running.last { it.node.joined }.type("buy item-$it 1")
                 delay(1_500)

@@ -1,7 +1,7 @@
 package io.github.luka380.peermarket.node.transport
 
 /** A way to open connections: WebSockets in a real node, simulated ones in tests. */
-interface Network {
+fun interface Network {
     /** Returns null when nobody answers there. */
     suspend fun connect(host: String, port: Int): Connection?
 }

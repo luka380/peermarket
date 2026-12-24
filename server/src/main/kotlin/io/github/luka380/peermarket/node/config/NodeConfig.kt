@@ -3,6 +3,7 @@ package io.github.luka380.peermarket.node.config
 import io.github.luka380.peermarket.shared.Limits
 import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.UnknownHostException
 import java.nio.file.Path
 import kotlin.io.path.exists
 import kotlin.io.path.readText
@@ -85,8 +86,9 @@ class NodeConfig(
                     DiscoveryMethod.entries.find { it.name.equals(name, ignoreCase = true) }
                         ?: throw ConfigError("DISCOVERY can contain bootstrap, static and mdns, but not $name")
                 }.toSet()
+            if (discovery.isEmpty()) throw ConfigError("DISCOVERY names no method: bootstrap, static or mdns")
             val startNetwork = reader.boolean("START_NETWORK")
-            val listenHost = reader.text("LISTEN_HOST")
+            val listenHost = reader.ownHost("LISTEN_HOST")
             return NodeConfig(
                 name = reader.text("NODE_NAME").also {
                     if (!Limits.isIdentifier(it) || it.length > MAX_NAME_LENGTH) {
@@ -98,7 +100,7 @@ class NodeConfig(
                 listenHost = listenHost,
                 listenPort = reader.port("LISTEN_PORT"),
                 advertisedHost = reader.optional("ADVERTISE_HOST") ?: reachableHost(listenHost),
-                controlHost = reader.text("CONTROL_HOST"),
+                controlHost = reader.ownHost("CONTROL_HOST"),
                 controlPort = reader.number("CONTROL_PORT", 0..65535),
                 startNetwork = startNetwork,
                 discovery = discovery,
@@ -109,7 +111,7 @@ class NodeConfig(
                         null
                     },
                 staticPeers =
-                    if (DiscoveryMethod.STATIC in discovery && !startNetwork) {
+                    if (DiscoveryMethod.STATIC in discovery) {
                         reader.list("STATIC_PEERS").map {
                             Address.parse(it) ?: throw ConfigError("STATIC_PEERS contains $it, which is not host:port")
                         }
@@ -152,6 +154,15 @@ class NodeConfig(
         fun optional(key: String): String? = values[key]
 
         fun text(key: String): String = values[key] ?: throw ConfigError("$key is missing")
+
+        fun ownHost(key: String): String =
+            text(key).also {
+                try {
+                    InetAddress.getByName(it)
+                } catch (_: UnknownHostException) {
+                    throw ConfigError("$key: there is no host named $it")
+                }
+            }
 
         fun number(key: String, range: IntRange = 0..Int.MAX_VALUE): Int =
             text(key).toIntOrNull()?.takeIf { it in range }

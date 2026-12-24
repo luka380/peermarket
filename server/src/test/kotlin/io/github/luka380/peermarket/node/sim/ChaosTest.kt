@@ -19,31 +19,73 @@ class ChaosTest {
         private val offers = ArrayList<Offer>()
         private val quantities = HashMap<NodeId, MutableList<Int>>()
 
+        /** Listings that nobody buys. They only make it harder to leave, and to replace a dead node. */
+        private var many = 0
+
+        /** The names of the listings of a new market after a restart must not be mixed up with the old ones. */
+        private var life = 1
+
         /** Nodes that may still die before the cluster has had the time to replace the last ones. */
         private var deathsLeft = 2
 
         suspend fun run() =
             with(cluster) {
                 if (random.nextInt(3) == 0) breakMutex()
-                start(random.nextInt(6, 11))
-                settle()
-                repeat(3) { offer() }
-                repeat(steps) {
-                    if (random.nextInt(6) ==
-                        0
-                    ) {
-                        buyTogether()
-                    } else {
-                        repeat(random.nextInt(4)) { buy(offers.random(random)) }
-                    }
-                    if (random.nextInt(4) == 0) fail()
-                    recover()
-                    delay(random.nextLong(200, 3_000))
+                enterTogether(List(random.nextInt(6, 11)) { create() })
+                live(steps)
+                if (random.nextInt(3) == 0) {
+                    startAgain()
+                    live(steps / 3)
                 }
-                calm()
-                settle(150_000)
-                check()
+                val ended = nodes.size - running.size
+                println("${nodes.size} nodes, $ended ended, $life lives, $many extra listings, $summary")
             }
+
+        private var summary = ""
+
+        private suspend fun SimCluster.live(steps: Int) {
+            settle()
+            repeat(3) { offer() }
+            if (random.nextInt(4) == 0) offerMany(random.nextInt(50, 150))
+            repeat(steps) {
+                if (random.nextInt(6) == 0) {
+                    buyTogether()
+                } else {
+                    repeat(random.nextInt(4)) { buy(offers.random(random)) }
+                }
+                if (random.nextInt(4) == 0) fail()
+                recover()
+                delay(random.nextLong(200, 3_000))
+            }
+            calm()
+            settle(150_000)
+            check()
+        }
+
+        /** Every node ends, and some start at the same addresses again. Their market is new and empty. */
+        private suspend fun SimCluster.startAgain() {
+            life++
+            offers.clear()
+            many = 0
+            deathsLeft = 2
+            val old = running
+            for (node in old) {
+                node.kill(silent = false)
+                delay(random.nextLong(1_000))
+            }
+            if (random.nextBoolean()) bootstrap.restart(withFile = true)
+            val fresh = old.shuffled(random).take(random.nextInt(6, 8)).map { again(it) }
+            fresh.forEach { it.enter() }
+            if (random.nextInt(3) == 0) {
+                split(fresh.take(1), fresh.drop(1), bootstrapIn = random.nextInt(2))
+                delay(random.nextLong(30_000))
+                heal()
+            }
+            // A machine of the old network that is switched off cannot be told from one that is cut off, so it may take
+            // ten minutes until the bootstrap server lets a new network start.
+            waitUntilJoined(fresh, limitMs = 700_000)
+            while (running.size < 7) enterTogether(listOf(create()))
+        }
 
         /**
          * Nobody hears of the other buyers any more, so all of them buy at the same time. The mutex is there for the
@@ -55,11 +97,19 @@ class ChaosTest {
         }
 
         private suspend fun SimCluster.offer() {
-            val offer = Offer("item-${offers.size}", random.nextInt(1, 80))
+            val offer = Offer("item-$life-${offers.size}", random.nextInt(1, 80))
             val seller = running.random(random)
             seller.run("list_item ${offer.item} ${offer.item} ${offer.stock}")
             assertTrue(seller.lines.any { it.startsWith("[MARKET-LIST] item_id:${offer.item} ") })
             offers += offer
+        }
+
+        private suspend fun SimCluster.offerMany(count: Int) {
+            val seller = running.random(random)
+            repeat(count) { seller.run("list_item many-$life-$it many-$life 1") }
+            many = seller.lines.count { it.startsWith("[MARKET-LIST] item_id:many-$life-") }
+            // Usually it is this one that leaves, and has to hand over all of them.
+            if (random.nextBoolean() && mayDie()) seller.leave()
         }
 
         private fun SimCluster.buyTogether() {
@@ -93,17 +143,17 @@ class ChaosTest {
                     if (mayDie()) leaver.leave()
                 }
 
-                3 -> if (running.size < 14) joinLater()
+                3 -> if (running.size < 14) create().enter()
 
                 4 -> {
                     val shuffled = running.shuffled(random)
                     val cut = random.nextInt(1, shuffled.size)
-                    split(shuffled.take(cut), shuffled.drop(cut))
+                    split(shuffled.take(cut), shuffled.drop(cut), bootstrapIn = random.nextInt(2))
                 }
 
                 5 -> running.random(random).host.frozen = true
                 6 -> atTheWorstMoment { if (mayDie()) it.kill() }
-                7, 8 -> atTheWorstMoment { split(listOf(it), nodes - it) }
+                7, 8 -> atTheWorstMoment { split(listOf(it), nodes - it, bootstrapIn = random.nextInt(2)) }
 
                 else -> {
                     network.weather =
@@ -139,7 +189,7 @@ class ChaosTest {
                 calm()
                 delay(60_000)
                 deathsLeft = 2
-                while (running.size < 8) join()
+                while (running.size < 8) enterTogether(listOf(create()))
             }
         }
 
@@ -174,11 +224,40 @@ class ChaosTest {
                     "${node.id} has settled all its purchases",
                 )
             }
+            checkMany()
+            checkTakeovers()
+            checkEntrance()
             val answers = purchases.groupingBy { it.answer::class.simpleName }.eachCount()
             val unclear = lines.count { it.text.startsWith("[MARKET-BUY-UNKNOWN]") }
-            println(
-                "${nodes.size} nodes, ${nodes.size - running.size} ended, ${purchases.size} purchases, $unclear unclear at first: $answers",
-            )
+            summary = "${purchases.size} purchases, $unclear unclear at first: $answers"
+        }
+
+        private suspend fun SimCluster.checkMany() {
+            val result = running.random(random).node.search.find("many-$life")
+            assertEquals(emptySet(), result.missingShards)
+            assertEquals(many, result.listings.size, "extra listings")
+            val alive = running.map { it.id }.toSet()
+            assertEquals(emptySet(), result.listings.map { it.owner.id }.toSet() - alive, "owners that have ended")
+        }
+
+        /** Whoever takes over a listing says so once. Only an owner that got it back can lose it a second time. */
+        private fun SimCluster.checkTakeovers() {
+            val taken =
+                lines.filter { it.text.startsWith("[SYS-BACKUP-TAKEOVER]") }.flatMap { line ->
+                    val previous = line.text.substringAfter("node:").substringBefore(' ')
+                    line.text.substringAfter("item_ids:").split(',').map { Triple(it, previous, line.node.value) }
+                }
+            for ((change, times) in taken.groupingBy { it.first to it.second }.eachCount()) {
+                val (item, previous) = change
+                val gained = taken.count { it.first == item && it.third == previous }
+                assertTrue(times <= 1 + gained, "$item was taken over from $previous $times times")
+            }
+        }
+
+        /** All are in one network again, and newcomers still find it. */
+        private suspend fun SimCluster.checkEntrance() {
+            enterTogether(listOf(create()), limitMs = 30_000)
+            assertEquals(1, running.map { it.node.networkId }.toSet().size, "one network")
         }
     }
 

@@ -7,19 +7,24 @@ import kotlinx.serialization.json.Json
 @Serializable
 data class Contact(val host: String, val port: Int)
 
-/** One line of JSON per connection: a request, and unless it is [Register], one line with the answer. */
+/** One line of JSON per connection: a request, and one line with the answer. */
 @Serializable
 sealed interface BootstrapRequest
 
-/** A newcomer asks for one member. [failed] are the ones it was sent to before and could not reach. */
+/** The newcomer [self] asks for one member. [failed] are the ones it was sent to before and could not join. */
 @Serializable
 @SerialName("JOIN")
-data class Join(val failed: List<Contact> = emptyList()) : BootstrapRequest
+data class Join(val self: Contact, val failed: List<Contact> = emptyList()) : BootstrapRequest
 
-/** A node has joined, and newcomers may be sent to it. */
+/** Names a member of [network] to which newcomers may be sent. */
 @Serializable
 @SerialName("REGISTER")
-data class Register(val contact: Contact) : BootstrapRequest
+data class Register(val contact: Contact, val network: String) : BootstrapRequest
+
+/** A member leaves in an orderly way. */
+@Serializable
+@SerialName("UNREGISTER")
+data class Unregister(val contact: Contact) : BootstrapRequest
 
 @Serializable
 sealed interface BootstrapReply
@@ -37,5 +42,19 @@ data object StartNetwork : BootstrapReply
 @Serializable
 @SerialName("WAIT")
 data object Wait : BootstrapReply
+
+/** There is a network, but none of the [known] members answers. They may only be cut off, so there is no new one yet. */
+@Serializable
+@SerialName("UNREACHABLE")
+data class Unreachable(val known: Int) : BootstrapReply
+
+@Serializable
+@SerialName("REGISTERED")
+data object Registered : BootstrapReply
+
+/** The server introduces newcomers to another network, which still exists. */
+@Serializable
+@SerialName("OTHER_NETWORK")
+data object OtherNetwork : BootstrapReply
 
 internal val bootstrapJson = Json

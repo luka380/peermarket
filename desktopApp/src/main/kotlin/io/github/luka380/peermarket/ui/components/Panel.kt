@@ -69,7 +69,7 @@ fun Field(
         value,
         onChange,
         modifier,
-        label = { Text(label) },
+        label = { Text(label, softWrap = false) },
         placeholder = { Text(placeholder) },
         isError = shown != null,
         supportingText = shown?.let { { Text(it) } },

@@ -6,7 +6,6 @@ ktor = "3.6.3"
 logback = "1.6.10"
 jmdns = "3.6.5"
 compose = "1.13.0"
-lifecycle = "2.11.0"
 ktlint-plugin = "15.0.1"
 ktlint = "1.8.0"
 
@@ -26,9 +25,10 @@ ktor-client-websockets = { module = "io.ktor:ktor-client-websockets", version.re
 logback = { module = "ch.qos.logback:logback-classic", version.ref = "logback" }
 jmdns = { module = "org.jmdns:jmdns", version.ref = "jmdns" }
 
+compose-foundation = { module = "org.jetbrains.compose.foundation:foundation", version.ref = "compose" }
+compose-ui = { module = "org.jetbrains.compose.ui:ui", version.ref = "compose" }
 compose-material3 = { module = "org.jetbrains.compose.material3:material3", version.ref = "compose" }
 compose-ui-test = { module = "org.jetbrains.compose.ui:ui-test", version.ref = "compose" }
-lifecycle-runtime-compose = { module = "org.jetbrains.androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

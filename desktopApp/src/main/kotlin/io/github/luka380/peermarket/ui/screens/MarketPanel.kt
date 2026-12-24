@@ -77,7 +77,7 @@ private fun ResultRow(result: SearchResult, enabled: Boolean, run: (String) -> U
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Field(quantity, { quantity = it }, "Quantity", Modifier.width(104.dp), "Number".takeUnless { valid })
+        Field(quantity, { quantity = it }, "Quantity", Modifier.width(116.dp), "Number".takeUnless { valid })
         Button({ run("buy ${result.item} $quantity") }, enabled = enabled && valid) { Text("Buy") }
     }
 }
@@ -100,7 +100,7 @@ private fun Sell(enabled: Boolean, run: (String) -> Unit) {
         )
         Field(quantity, {
             quantity = it
-        }, "Quantity", Modifier.width(104.dp), "Number".takeUnless { isQuantity(quantity) })
+        }, "Quantity", Modifier.width(116.dp), "Number".takeUnless { isQuantity(quantity) })
         Button(
             {
                 run("list_item $id \"$name\" $quantity")

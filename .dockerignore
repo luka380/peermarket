@@ -1,0 +1,13 @@
+*
+!gradle
+!gradlew
+!gradle.properties
+!*.gradle.kts
+!shared
+!server
+!harness
+!desktopApp/build.gradle.kts
+**/build
+**/.gradle
+**/.kotlin
+**/.DS_Store

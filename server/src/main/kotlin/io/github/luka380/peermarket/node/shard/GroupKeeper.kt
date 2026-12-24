@@ -107,20 +107,30 @@ class GroupKeeper(
             it.message is Ok
         }.map { it.from }
         val available = target.filter { it.id !in newcomers || it.id in answering }
-        val members = GroupPlan.next(group.members, available, replicas, gone)
-        if (members == null || members.size >= group.members.size) {
-            shrinkingSince -= group.shard
-        } else if (!leaving) {
-            val waited = runtime.now() - shrinkingSince.getOrPut(group.shard) { runtime.now() }
-            if (waited < SHRINK_AFTER_MS || !GroupPlan.isShrinkingUseful(group.members, members, gone)) return
-        }
-        if (members == null) return
+        val members = plan(group, available, gone) ?: return
         val wanted =
             ShardGroup(group.shard, group.epoch + 1, members.sortedBy { Ring.distance(position, it.key) })
         val next = register.decideNext(group, wanted) ?: return
         directory.learn(next)
         announce(next)
         finish(group, next)
+    }
+
+    /** Chooses the next members. Those that are gone keep their place while nobody can replace them. */
+    private fun plan(group: ShardGroup, available: List<Peer>, gone: (NodeId) -> Boolean): List<Peer>? {
+        val members = GroupPlan.next(group.members, available, replicas, gone)
+        val smallest = if (leaving) group.members.size - 1 else group.members.size
+        if (members == null || members.size >= smallest) {
+            shrinkingSince -= group.shard
+            return members
+        }
+        val waited = runtime.now() - shrinkingSince.getOrPut(group.shard) { runtime.now() }
+        return when {
+            waited >= SHRINK_AFTER_MS && GroupPlan.isShrinkingUseful(group.members, members, gone) -> members
+            // Whoever leaves gives up only its own place.
+            leaving -> GroupPlan.next(group.members, available, replicas) { it == self.id }
+            else -> null
+        }
     }
 
     /** Steps 2 and 3 for the change from [old] to [next]. */

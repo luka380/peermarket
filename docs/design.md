@@ -73,7 +73,8 @@ twice. So the move has three steps:
 
 Every step can be repeated and finished by any member of the old group. Those who stay are always a majority of the next
 group, so it survives even if all its new members die at once. A group becomes smaller only if that lets it survive more
-deaths: four members need three votes, just like five.
+deaths, because four members need three votes, just like five. Otherwise dead members keep their place until somebody can
+take it. A node that stops gives up only its own.
 
 Numbers begin with the number of the group. A message from the time of an old group can therefore do no harm later.
 

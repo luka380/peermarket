@@ -71,15 +71,17 @@ class SimNetwork(private val scope: CoroutineScope, private val random: Random) 
 
         override suspend fun receive(): String? = inbox.receiveCatching().getOrNull()
 
+        private var broken = false
+
         fun breakOff() {
-            inbox.close()
-            host.connections -= this
+            broken = true
+            close()
         }
 
         override fun close() {
             inbox.close()
             host.connections -= this
-            if (!host.silent) {
+            if (!host.silent && !broken) {
                 scope.launch {
                     delay(latency() + weather.maxDelayMs)
                     if (reaches(host, other.host)) other.inbox.close()
@@ -100,8 +102,9 @@ class SimNetwork(private val scope: CoroutineScope, private val random: Random) 
     /** Changes texts on their way, for a network that lies. */
     var falsify: (String) -> String = { it }
 
-    /** Connections of [host] end without the other side hearing of it. */
-    fun breakConnections(host: Host) = host.connections.toList().forEach { it.breakOff() }
+    /** The connection between two hosts ends for [host], but the [other] one does not hear of it. */
+    fun breakConnection(host: Host, other: Host) =
+        host.connections.filter { it.other.host === other }.forEach { it.breakOff() }
 
     fun stop(host: Host, silent: Boolean) {
         host.silent = silent

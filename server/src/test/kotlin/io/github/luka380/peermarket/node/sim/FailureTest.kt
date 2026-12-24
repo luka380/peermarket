@@ -184,9 +184,12 @@ class FailureTest {
     @Test
     fun `a link that only one side still believes in is replaced`() =
         simulate(seed = 13) {
-            val nodes = start(5)
+            val nodes = start(16)
             settle()
-            network.breakConnections(nodes[2].host)
+            // Only the node two places before wants this link. It hears of the other one by other ways too, because they
+            // have shards in common, and so has no reason to suspect it.
+            val ring = nodes.sortedBy { it.node.self.key }
+            for ((i, node) in ring.withIndex()) network.breakConnection(node.host, ring[(i + 14) % 16].host)
             settle(15_000)
             for (node in nodes) {
                 for (neighbour in node.node.status().neighbours.map { it.peer.id }) {
@@ -194,6 +197,6 @@ class FailureTest {
                     assertTrue(back.any { it.peer.id == node.id }, "$neighbour knows of the link to ${node.id}")
                 }
             }
-            assertEquals(4, nodes[2].node.status().neighbours.size)
+            assertEquals(0, count("[SYS-STRONG-FAIL]"))
         }
 }

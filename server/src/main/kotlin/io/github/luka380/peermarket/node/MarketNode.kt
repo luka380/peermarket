@@ -159,7 +159,10 @@ class MarketNode(
         joined = true
         ring.printNeighbours()
         runtime.repeat({ RingMaintenance.ROUND_MS }) { ring.round() }
-        runtime.repeat({ FailureDetector.CHECK_MS }) { detector.check() }
+        runtime.repeat({ FailureDetector.CHECK_MS }) {
+            detector.check()
+            links.closeOneSided(settings.weakFailMs) { detector.heardWithin(it, settings.weakFailMs) }
+        }
         runtime.repeat({ GroupKeeper.ROUND_MS }) { keeper.round() }
         runtime.repeat({ GroupKeeper.ROUND_MS }) { keeper.compareCopies() }
         runtime.repeat({ Takeover.ROUND_MS }) { takeover.round() }

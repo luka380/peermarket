@@ -100,6 +100,13 @@ class Links(
         shaper.forget(id)
     }
 
+    /**
+     * Closes links on which nothing has arrived for [limitMs] although the neighbour is alive, according to messages
+     * that came another way. The other side has given up such a link, and what is sent on it is lost.
+     */
+    fun closeOneSided(limitMs: Long, isAlive: (NodeId) -> Boolean) =
+        links.values.filter { runtime.now() - it.lastHeard > limitMs && isAlive(it.peer.id) }.forEach(::end)
+
     fun closeAll() = links.keys.toList().forEach(::close)
 
     private fun register(link: Link): Boolean {

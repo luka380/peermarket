@@ -34,6 +34,8 @@ private const val NODE = "127.0.0.1:7901"
 
 @Composable
 fun ConnectBar(state: State, dispatch: (Intent) -> Unit) {
+    // Kept here, so that it is still there after a connection that has failed or ended.
+    val form = remember { ConnectFormState() }
     Row(
         Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -41,7 +43,7 @@ fun ConnectBar(state: State, dispatch: (Intent) -> Unit) {
     ) {
         Text("PeerMarket", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         when (val connection = state.connection) {
-            Connection.None -> ConnectForm(dispatch)
+            Connection.None -> ConnectForm(form, dispatch)
 
             is Connection.Opening -> {
                 Text("Connecting to ${connection.entrance.host}:${connection.entrance.port} …")
@@ -64,21 +66,25 @@ fun ConnectBar(state: State, dispatch: (Intent) -> Unit) {
     }
 }
 
-@Composable
-private fun RowScope.ConnectForm(dispatch: (Intent) -> Unit) {
-    var gateway by remember { mutableStateOf(true) }
-    var address by remember { mutableStateOf(GATEWAY) }
-    val entrance = Entrance.parse(address, gateway)
+private class ConnectFormState {
+    var gateway by mutableStateOf(true)
+        private set
+    var address by mutableStateOf(GATEWAY)
 
     fun choose(useGateway: Boolean) {
         if (address == GATEWAY || address == NODE) address = if (useGateway) GATEWAY else NODE
         gateway = useGateway
     }
-    FilterChip(gateway, { choose(true) }, { Text("Docker gateway") })
-    FilterChip(!gateway, { choose(false) }, { Text("Single node") })
+}
+
+@Composable
+private fun RowScope.ConnectForm(form: ConnectFormState, dispatch: (Intent) -> Unit) {
+    val entrance = Entrance.parse(form.address, form.gateway)
+    FilterChip(form.gateway, { form.choose(true) }, { Text("Docker gateway") })
+    FilterChip(!form.gateway, { form.choose(false) }, { Text("Single node") })
     Field(
-        address,
-        { address = it },
+        form.address,
+        { form.address = it },
         "Address",
         Modifier.width(240.dp),
         problem = "host:port".takeIf { entrance == null },

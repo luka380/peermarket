@@ -66,6 +66,11 @@ data class HeldListing(val item: String, val name: String, val remaining: Int, v
 @SerialName("LINE")
 data class LogLine(val text: String) : ControlEvent
 
+/** The node now begins with the command with this id. The lines from here on until [Done] may belong to it. */
+@Serializable
+@SerialName("STARTED")
+data class Started(val id: Long) : ControlEvent
+
 /** The request with this id is finished. [error] says why it could not be carried out. */
 @Serializable
 @SerialName("DONE")

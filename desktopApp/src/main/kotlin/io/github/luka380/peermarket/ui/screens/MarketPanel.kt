@@ -16,6 +16,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -28,8 +29,11 @@ import io.github.luka380.peermarket.ui.components.Panel
 import io.github.luka380.peermarket.ui.components.Title
 import io.github.luka380.peermarket.ui.store.Intent
 import io.github.luka380.peermarket.ui.store.SearchResult
+import io.github.luka380.peermarket.ui.store.SearchState
 import io.github.luka380.peermarket.ui.store.State
 import io.github.luka380.peermarket.ui.theme.LocalSignals
+
+private const val MAX_SHOWN = 50
 
 /** Everything a person can do in the market, carried out by the attached node. */
 @Composable
@@ -41,7 +45,7 @@ fun MarketPanel(state: State, dispatch: (Intent) -> Unit, modifier: Modifier = M
             Modifier.verticalScroll(rememberScrollState()).padding(top = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Search(state.results, enabled, run)
+            Search(state.search, enabled, run)
             HorizontalDivider()
             Sell(enabled, run)
             HorizontalDivider()
@@ -51,17 +55,24 @@ fun MarketPanel(state: State, dispatch: (Intent) -> Unit, modifier: Modifier = M
 }
 
 @Composable
-private fun Search(results: List<SearchResult>?, enabled: Boolean, run: (String) -> Unit) {
+private fun Search(search: SearchState?, enabled: Boolean, run: (String) -> Unit) {
     var text by remember { mutableStateOf("") }
     val valid = Limits.isName(text)
     FormRow {
         Field(text, { text = it }, "Search by name", Modifier.weight(1f), nameProblem(text))
         Button({ run("search \"$text\"") }, enabled = enabled && valid) { Text("Search") }
     }
-    if (results != null && results.isEmpty()) {
-        Text("No results so far", color = LocalSignals.current.quiet, style = MaterialTheme.typography.bodyMedium)
-    }
-    for (result in results.orEmpty()) ResultRow(result, enabled, run)
+    if (search == null) return
+    val count = search.results.size
+    val summary =
+        when {
+            search.phase != SearchState.Phase.DONE -> "Searching for \"${search.text}\" …"
+            count == 0 -> "Nothing found for \"${search.text}\""
+            count > MAX_SHOWN -> "The first $MAX_SHOWN of $count results for \"${search.text}\""
+            else -> "$count ${if (count == 1) "result" else "results"} for \"${search.text}\""
+        }
+    Text(summary, color = LocalSignals.current.quiet, style = MaterialTheme.typography.bodyMedium)
+    for (result in search.results.take(MAX_SHOWN)) key(result.item) { ResultRow(result, enabled, run) }
 }
 
 @Composable

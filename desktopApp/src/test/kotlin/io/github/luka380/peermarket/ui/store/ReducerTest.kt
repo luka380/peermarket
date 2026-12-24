@@ -24,7 +24,7 @@ class ReducerTest {
     private fun Step.then(action: Action) = Reducer.reduce(state, action)
 
     private val start = Step(State(theme = ThemeChoice.DARK))
-    private val connected = start.then(Intent.Connect(entrance)).then(Action.NodesSeen(nodes))
+    private val connected = start.then(Intent.Connect(entrance)).then(Action.NodesSeen(entrance, nodes))
 
     @Test
     fun `connecting attaches the first node`() {
@@ -38,12 +38,12 @@ class ReducerTest {
 
     @Test
     fun `a failed connection is explained`() {
-        val failed = start.then(Intent.Connect(entrance)).then(Action.ConnectFailed("nobody there"))
+        val failed = start.then(Intent.Connect(entrance)).then(Action.ConnectFailed(entrance, "nobody there"))
         assertEquals(Connection.None, failed.state.connection)
         assertEquals(listOf<SideEffect>(SideEffect.Notify("nobody there")), failed.effects)
         assertEquals(
             Connection.None,
-            failed.then(Action.NodesSeen(nodes)).state.connection,
+            failed.then(Action.NodesSeen(entrance, nodes)).state.connection,
             "a late answer changes nothing",
         )
     }
@@ -59,16 +59,49 @@ class ReducerTest {
         assertIs<SideEffect.Notify>(start.then(Intent.Run("status")).effects.single(), "no node is attached")
     }
 
+    private fun result(item: String, left: Int) =
+        Action.LineReceived(a, "[MARKET-SEARCH-RESULT] item_id:$item name:\"Red Bike\" qty:$left owner_id:b")
+
+    private fun done(text: String) =
+        Action.LineReceived(a, "[MARKET-SEARCH-DONE] name:\"$text\" results:1 missing_shards:0")
+
+    private val Step.found get() = state.search!!.results.map { it.item to it.quantity }
+
     @Test
-    fun `search results are read from the lines of the attached node`() {
-        val line = "[MARKET-SEARCH-RESULT] item_id:bike name:\"Red Bike\" qty:5 owner_id:b"
-        val searched = connected.then(Intent.Run("search bike"))
-        assertEquals(emptyList(), searched.state.results)
-        val found = searched.then(
-            Action.LineReceived(a, line),
-        ).then(Action.LineReceived(b, line.replace("bike", "boat")))
-        assertEquals(listOf(SearchResult("bike", "Red Bike", 5, "b")), found.state.results)
-        assertEquals(listOf(line), found.state.lines)
+    fun `only the results of the own search are shown, not what others have searched at the node`() {
+        val before = connected.then(result("old", 0)).then(done("old"))
+        assertNull(before.state.search, "nothing was searched in this window")
+
+        val waiting = before.then(Intent.Run("search \"bike\"")).then(result("other", 1)).then(done("other"))
+        assertEquals("bike", waiting.state.search?.text)
+        assertEquals(emptyList(), waiting.found)
+        val running = waiting.then(Action.CommandStarted(7)).then(result("bike", 5)).then(result("bike-2", 3))
+        assertEquals(listOf("bike" to 5, "bike-2" to 3), running.found)
+        val finished = running.then(done("bike")).then(Action.CommandDone(7, null)).then(result("later", 1))
+        assertEquals(listOf("bike" to 5, "bike-2" to 3), finished.found)
+        assertEquals(SearchState.Phase.DONE, finished.state.search?.phase)
+        assertNull(finished.then(Intent.Attach(b)).state.search, "another node, another view")
+    }
+
+    @Test
+    fun `a purchase changes the results of the search`() {
+        val searched =
+            connected.then(Intent.Run("search bike")).then(Action.CommandStarted(7)).then(result("bike", 5))
+                .then(done("bike"))
+
+        fun Step.buy(left: Int) =
+            then(Action.LineReceived(a, "[MARKET-BUY-SUCCESS] item_id:bike qty_bought:2 remaining_qty:$left"))
+        assertEquals(listOf("bike" to 3), searched.buy(3).found)
+        assertEquals(listOf("bike" to 3), searched.buy(3).buy(4).found, "the result of an earlier purchase came late")
+    }
+
+    @Test
+    fun `late answers to an earlier connection are ignored`() {
+        val other = Entrance.Node("no-such-host", 1234)
+        val opening = connected.then(Intent.Disconnect).then(Intent.Connect(other))
+        val late = opening.then(Action.NodesSeen(entrance, nodes)).then(Action.ConnectFailed(entrance, "late"))
+        assertEquals(Connection.Opening(other), late.state.connection)
+        assertEquals(emptyMap(), late.state.nodes)
     }
 
     @Test
@@ -76,7 +109,7 @@ class ReducerTest {
         val lost = connected.then(Intent.Run("status")).then(Action.NodeLost(a))
         assertNull(lost.state.attached)
         assertEquals(emptyMap(), lost.state.running, "its answers will never come")
-        assertEquals(b, lost.then(Action.NodesSeen(nodes - a)).state.attached)
+        assertEquals(b, lost.then(Action.NodesSeen(entrance, nodes - a)).state.attached)
         assertEquals(a, connected.then(Action.NodeLost(b)).state.attached)
     }
 }

@@ -12,8 +12,8 @@ data class State(
     /** The node that carries out the commands and whose lines are shown. */
     val attached: NodeId? = null,
     val lines: List<String> = emptyList(),
-    /** Results of the latest search, null before the first one. */
-    val results: List<SearchResult>? = null,
+    /** The latest search at the attached node, null before the first one. */
+    val search: SearchState? = null,
     /** Commands without an answer so far, by request id. */
     val running: Map<Long, String> = emptyMap(),
     val theme: ThemeChoice = ThemeChoice.SYSTEM,
@@ -27,6 +27,17 @@ sealed interface Connection {
     data class Opening(val entrance: Entrance) : Connection
 
     data class Open(val entrance: Entrance) : Connection
+}
+
+/** A search that was started in this window. Others may search at the same node, so its id tells them apart. */
+data class SearchState(
+    val id: Long,
+    val text: String,
+    val phase: Phase = Phase.WAITING,
+    val results: List<SearchResult> = emptyList(),
+) {
+    /** Results only count while the node carries out this very search. */
+    enum class Phase { WAITING, RUNNING, DONE }
 }
 
 data class SearchResult(val item: String, val name: String, val quantity: Int, val owner: String)

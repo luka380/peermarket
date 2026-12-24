@@ -1,5 +1,7 @@
 package io.github.luka380.peermarket.node.process
 
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import io.github.luka380.peermarket.node.NodeProcess
 import io.github.luka380.peermarket.node.config.NodeConfig
 import io.github.luka380.peermarket.node.control.ControlCommand
@@ -13,24 +15,31 @@ import io.github.luka380.peermarket.shared.protocol.Hello
 import io.github.luka380.peermarket.shared.protocol.Wire
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
+import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
 import io.ktor.client.plugins.websocket.WebSockets
-import io.ktor.client.plugins.websocket.webSocket
+import io.ktor.client.plugins.websocket.webSocketSession
 import io.ktor.client.request.header
 import io.ktor.http.HttpHeaders
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import org.slf4j.Logger
+import org.slf4j.LoggerFactory
 import java.io.IOException
+import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.URI
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -44,8 +53,15 @@ class RealClusterTest {
     private val running = ArrayList<RealNode>()
     private val mistakes = CopyOnWriteArrayList<Throwable>()
 
-    private inner class RealNode(name: String, vararg settings: Pair<String, String>) {
-        val port = freePort()
+    /** What the libraries complain about. Nothing that other programs do may lead to stack traces in the output. */
+    private val complaints = ListAppender<ILoggingEvent>().also { it.start() }
+    private val logger = LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME) as ch.qos.logback.classic.Logger
+
+    private inner class RealNode(
+        name: String,
+        vararg settings: Pair<String, String>,
+        val port: Int = freePort(),
+    ) {
         val control = ControlAddress("127.0.0.1", freePort())
         val lines = CopyOnWriteArrayList<String>()
 
@@ -80,11 +96,30 @@ class RealClusterTest {
             running += this
         }
 
+        /** What Docker asks to find out whether the node is of any use. */
+        fun health(): Int =
+            (URI("http://127.0.0.1:${control.port}/health").toURL().openConnection() as HttpURLConnection).responseCode
+
         suspend fun run(command: String): Pair<Int, List<String>> {
             val printed = ArrayList<String>()
             val code = withTimeout(LIMIT_MS) { ControlCommand.run(control, command, printed::add) }
             return code to printed
         }
+    }
+
+    /** Always comes to an end, unlike the function `webSocket` of Ktor, see HangUpTest. */
+    private suspend fun HttpClient.talk(
+        port: Int,
+        path: String,
+        origin: String? = null,
+        block: suspend DefaultClientWebSocketSession.() -> Unit,
+    ) = withTimeout(LIMIT_MS) {
+        val session =
+            webSocketSession(host = "127.0.0.1", port = port, path = path) {
+                origin?.let { header(HttpHeaders.Origin, it) }
+            }
+        session.block()
+        session.cancel()
     }
 
     private fun freePort(): Int = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
@@ -111,11 +146,16 @@ class RealClusterTest {
         return nodes
     }
 
+    @BeforeTest
+    fun listen() = logger.addAppender(complaints)
+
     @AfterTest
     fun close() {
         running.forEach { it.process.close() }
         bootstrap.close()
+        logger.detachAppender(complaints)
         assertEquals(emptyList(), mistakes)
+        assertEquals(emptyList(), complaints.list.map { "$it ${it.throwableProxy?.className}" })
     }
 
     @Test
@@ -188,6 +228,45 @@ class RealClusterTest {
         }
 
     @Test
+    fun `when all processes have ended, they can start again at the same addresses`() =
+        runBlocking {
+            val first = start(3)
+            assertEquals(200, first[0].health())
+            assertEquals(0, first[0].run("list_item bike bike 30").first)
+            first.forEach { it.process.close() }
+            running.clear()
+            val again = first.mapIndexed { i, old -> RealNode("again$i", port = old.port) }
+            again.forEach { it.process.start() }
+            until("everybody has joined") { again.all { it.process.node.joined } }
+            assertEquals(1, again.map { it.process.node.networkId }.toSet().size)
+            assertEquals(0, again[1].run("list_item bike bike 7").first)
+        }
+
+    @Test
+    fun `the node that has started a network joins it again when it is started once more`() =
+        runBlocking {
+            val ports = List(2) { freePort() }
+
+            fun first() =
+                RealNode(
+                    "first",
+                    "START_NETWORK" to "true",
+                    "DISCOVERY" to "static",
+                    "STATIC_PEERS" to "127.0.0.1:${ports[1]}",
+                    port = ports[0],
+                )
+            val other =
+                RealNode("other", "DISCOVERY" to "static", "STATIC_PEERS" to "127.0.0.1:${ports[0]}", port = ports[1])
+            val old = first().also { it.process.start() }
+            other.process.start()
+            until("both have joined") { old.process.node.joined && other.process.node.joined }
+            old.process.close()
+            val again = first().also { it.process.start() }
+            until("it is back") { again.process.node.joined }
+            assertEquals(other.process.node.networkId, again.process.node.networkId)
+        }
+
+    @Test
     fun `strangers cannot join, and their messages do no harm`() =
         runBlocking {
             val nodes = start(3)
@@ -196,31 +275,20 @@ class RealClusterTest {
             until("the refusal") { stranger.lines.any { "wrong cluster key" in it } }
             assertTrue(!stranger.process.node.joined)
 
+            assertEquals(503, stranger.health(), "it is of no use")
+
             HttpClient(CIO) { install(WebSockets) }.use { client ->
                 val hello = Hello(Wire.VERSION, Peer(NodeId("evil"), "127.0.0.1", 1), null, "nonce", probe = false)
                 for (texts in listOf(
                     listOf("nonsense"),
                     listOf("x".repeat(100_000)),
                     listOf(Wire.encode(hello), "{\"type\":\"CONFIRM\",\"proof\":\"00\"}", "[]"),
+                    // Longer than anything a node ever sends.
+                    listOf("x".repeat(Limits.MAX_PEER_FRAME_BYTES.toInt() + 1)),
                 )) {
-                    client.webSocket(host = "127.0.0.1", port = nodes[0].port, path = "/peer") {
+                    client.talk(nodes[0].port, "/peer") {
                         texts.forEach { runCatching { outgoing.send(Frame.Text(it)) } }
-                        withTimeout(LIMIT_MS) {
-                            @Suppress("ControlFlowWithEmptyBody")
-                            while (incoming.receiveCatching().getOrNull() !=
-                                null
-                            ) {}
-                        }
-                    }
-                }
-                // Longer than anything a node ever sends.
-                client.webSocket(host = "127.0.0.1", port = nodes[0].port, path = "/peer") {
-                    runCatching { outgoing.send(Frame.Text("x".repeat(Limits.MAX_PEER_FRAME_BYTES.toInt() + 1))) }
-                    withTimeout(LIMIT_MS) {
-                        @Suppress("ControlFlowWithEmptyBody")
-                        while (incoming.receiveCatching().getOrNull() !=
-                            null
-                        ) {}
+                        while (!incoming.receiveCatching().isClosed) continue
                     }
                 }
             }
@@ -244,27 +312,36 @@ class RealClusterTest {
                 }
             }
             HttpClient(CIO) { install(WebSockets) }.use { client ->
-                client.webSocket(
-                    host = "127.0.0.1",
-                    port = node.control.port,
-                    path = "/control",
-                    request = { header(HttpHeaders.Origin, "https://example.com") },
-                ) {
+                client.talk(node.control.port, "/control", origin = "https://example.com") {
                     assertNull(
-                        withTimeout(LIMIT_MS) {
-                            incoming.receiveCatching().getOrNull()
-                        },
+                        incoming.receiveCatching().getOrNull(),
                         "no word to a web page",
                     )
                     assertEquals("not for web pages", closeReason.await()?.message)
                 }
-                client.webSocket(host = "127.0.0.1", port = node.control.port, path = "/control") {
+                client.talk(node.control.port, "/control") {
                     outgoing.send(Frame.Text("nonsense"))
-                    assertEquals("not a request", withTimeout(LIMIT_MS) { closeReason.await() }?.message)
+                    assertEquals("not a request", closeReason.await()?.message)
                 }
-                client.webSocket(host = "127.0.0.1", port = node.control.port, path = "/control") {
-                    val first = assertNotNull(withTimeout(LIMIT_MS) { incoming.receive() } as? Frame.Text)
+                client.talk(node.control.port, "/control") {
+                    outgoing.send(Frame.Text("x".repeat(Limits.MAX_CONTROL_FRAME_BYTES.toInt() + 1)))
+                    while (!incoming.receiveCatching().isClosed) continue
+                }
+                client.talk(node.control.port, "/control") {
+                    val first = assertNotNull(incoming.receive() as? Frame.Text)
                     assertTrue(first.readText().startsWith("{\"type\":\"STATUS\""))
+                }
+            }
+            // However much the node prints at once, whoever watches misses nothing.
+            HttpClient(CIO) { install(WebSockets) }.use { client ->
+                client.talk(node.control.port, "/control") {
+                    repeat(10_000) { node.process.node.log.print("line $it") }
+                    val received = ArrayList<String>()
+                    while (received.size < 10_000) {
+                        val text = (incoming.receive() as Frame.Text).readText()
+                        if ("\"line " in text) received += text
+                    }
+                    assertEquals(List(10_000) { """{"type":"LINE","text":"line $it"}""" }, received)
                 }
             }
             assertEquals(

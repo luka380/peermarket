@@ -1,3 +1,5 @@
+import java.time.Duration
+
 plugins {
     alias(libs.plugins.kotlin.serialization)
     application
@@ -18,6 +20,7 @@ dependencies {
     runtimeOnly(libs.logback)
 
     testImplementation(libs.coroutines.test)
+    testImplementation(libs.logback)
 }
 
 /** Tests that take many minutes and print what they measure. They are run on their own, see the README. */
@@ -30,6 +33,8 @@ fun registerLongTest(name: String, testClass: String, about: String, settings: T
         filter { includeTestsMatching("*.$testClass") }
         testLogging { showStandardStreams = true }
         outputs.upToDateWhen { false }
+        systemProperty("junit.jupiter.execution.timeout.testable.method.default", "24 h")
+        timeout = Duration.ofHours(24)
         settings()
     }
 

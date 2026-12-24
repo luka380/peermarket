@@ -30,7 +30,10 @@ object ControlCommand {
             return 1
         }
         val done = result
+        if (done != null) return if (done.error == null) 0 else 1
         // After "stop" the node may be gone before it can answer.
-        return if (if (done == null) command.trim() == "stop" else done.error == null) 0 else 1
+        if (command.trim() == "stop") return 0
+        print("[ERROR] the node at $address has ended the connection before the command was finished")
+        return 1
     }
 }

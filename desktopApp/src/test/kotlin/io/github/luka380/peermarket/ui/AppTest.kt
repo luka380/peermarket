@@ -9,6 +9,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -41,6 +42,7 @@ import kotlin.io.path.writeBytes
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /** Uses the whole app as a person would, connected to real nodes. It is drawn into memory, not on a screen. */
 @OptIn(ExperimentalTestApi::class)
@@ -175,8 +177,13 @@ class AppTest {
             waitFor("[MARKET-LIST] item_id:bike name:\"Red Bike\" qty:5")
 
             // Another node subscribes, searches and buys.
+            nodes[3].process.type("search bike")
             onNodeWithContentDescription("Node ${nodes[3].id}").performClick()
-            waitFor("id:${nodes[3].id} listens")
+            waitFor("[MARKET-SEARCH-RESULT] item_id:bike")
+            assertTrue(
+                onAllNodesWithText("5 left", substring = true).fetchSemanticsNodes().isEmpty(),
+                "not searched here",
+            )
             field("Its address").performTextReplacement("127.0.0.1:${nodes[0].port}")
             click("Subscribe")
             waitFor("[MARKET-SUBSCRIBED] node:${nodes[0].id}")
@@ -185,8 +192,8 @@ class AppTest {
             waitFor("5 left · bike · sold by ${nodes[0].id}")
             onAllNodesWithText("Buy")[0].performClick()
             waitFor("[MARKET-BUY-SUCCESS] item_id:bike qty_bought:1 remaining_qty:4")
-            click("Search")
             waitFor("4 left · bike")
+            waitFor("1 result for \"bike\"")
             waitForCopies()
             click("Theme: System")
             screenshot("light")
@@ -276,6 +283,14 @@ class AppTest {
             click("Single node")
             connect("127.0.0.1:${nodes[2].control}")
             waitFor("3 nodes at")
+
+            // Nothing of the cluster is left after the end of the connection.
+            click("Disconnect")
+            val wrong = "127.0.0.1:${freePort()}"
+            connect(wrong)
+            waitFor("No node answers at $wrong")
+            field("Address").assertTextContains(wrong)
+            onNodeWithText("The nodes appear here once you are connected.").assertExists()
         }
     }
 

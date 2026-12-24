@@ -27,13 +27,15 @@ sealed interface Intent {
 
 /** What has happened outside of the window. */
 sealed interface Action {
-    data class NodesSeen(val nodes: Map<NodeId, NodeStatus>) : Action
+    data class NodesSeen(val entrance: Entrance, val nodes: Map<NodeId, NodeStatus>) : Action
 
-    data class ConnectFailed(val reason: String) : Action
+    data class ConnectFailed(val entrance: Entrance, val reason: String) : Action
 
     data class LineReceived(val node: NodeId, val line: String) : Action
 
     data class StatusReceived(val status: NodeStatus) : Action
+
+    data class CommandStarted(val id: Long) : Action
 
     data class CommandDone(val id: Long, val error: String?) : Action
 

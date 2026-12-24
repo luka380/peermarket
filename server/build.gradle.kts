@@ -1,40 +1,24 @@
 plugins {
-    alias(libs.plugins.kotlinJvm)
-    alias(libs.plugins.kotlinSerialization)
-    alias(libs.plugins.ktor)
+    alias(libs.plugins.kotlin.serialization)
+    application
 }
 
-group = "org.example.peermarket"
-version = "1.0.0"
-
 application {
-    mainClass = "org.example.peermarket.node.MainKt"
+    mainClass = "io.github.luka380.peermarket.node.MainKt"
+    applicationName = "peermarket"
 }
 
 dependencies {
     implementation(projects.shared)
-
-    implementation(libs.kotlinx.coroutinesCore)
-    implementation(libs.kotlinx.serializationJson)
-    implementation(libs.kotlinx.datetime)
-
-    implementation(libs.ktor.serverCore)
-    implementation(libs.ktor.serverNetty)
-    implementation(libs.ktor.serverWebsockets)
-    implementation(libs.ktor.serverContentNegotiation)
-    implementation(libs.ktor.serializationKotlinxJson)
-
-    implementation(libs.ktor.clientCore)
-    implementation(libs.ktor.clientCio)
-    implementation(libs.ktor.clientWebsockets)
-    implementation(libs.ktor.clientContentNegotiation)
-
+    implementation(libs.coroutines.core)
+    implementation(libs.ktor.server.core)
+    implementation(libs.ktor.server.netty)
+    implementation(libs.ktor.server.websockets)
+    implementation(libs.ktor.client.core)
+    implementation(libs.ktor.client.cio)
+    implementation(libs.ktor.client.websockets)
     implementation(libs.jmdns)
-    implementation(libs.hashing)
-    implementation(libs.uuidCreator)
-    implementation(libs.logback)
+    runtimeOnly(libs.logback)
 
-    testImplementation(libs.ktor.serverTestHost)
-    testImplementation(libs.kotlin.testJunit)
-    testImplementation(libs.junit)
+    testImplementation(libs.coroutines.test)
 }

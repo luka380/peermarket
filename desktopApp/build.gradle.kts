@@ -7,7 +7,7 @@ plugins {
     alias(libs.plugins.kotlinSerialization)
 }
 
-group = "org.example.peermarket"
+group = "io.github.luka380.peermarket"
 version = "1.0.0"
 
 dependencies {
@@ -38,7 +38,7 @@ dependencies {
 
 compose.desktop {
     application {
-        mainClass = "org.example.peermarket.ui.MainKt"
+        mainClass = "io.github.luka380.peermarket.ui.MainKt"
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "peermarket"

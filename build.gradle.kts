@@ -1,8 +1,30 @@
+import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
+import org.jlleitschuh.gradle.ktlint.KtlintExtension
+
 plugins {
-    alias(libs.plugins.composeMultiplatform) apply false
-    alias(libs.plugins.composeCompiler)      apply false
-    alias(libs.plugins.kotlinJvm)            apply false
-    alias(libs.plugins.kotlinMultiplatform)  apply false
-    alias(libs.plugins.kotlinSerialization)  apply false
-    alias(libs.plugins.ktor)                 apply false
+    alias(libs.plugins.kotlin.jvm) apply false
+    alias(libs.plugins.kotlin.serialization) apply false
+    alias(libs.plugins.compose) apply false
+    alias(libs.plugins.compose.compiler) apply false
+    alias(libs.plugins.ktlint) apply false
+}
+
+subprojects {
+    group = "io.github.luka380.peermarket"
+    version = "2.0.0"
+
+    apply(plugin = "org.jetbrains.kotlin.jvm")
+    apply(plugin = "org.jlleitschuh.gradle.ktlint")
+
+    configure<KotlinJvmProjectExtension> {
+        jvmToolchain(21)
+        compilerOptions { allWarningsAsErrors = true }
+    }
+    configure<KtlintExtension> { version = rootProject.libs.versions.ktlint }
+
+    dependencies { "testImplementation"(kotlin("test")) }
+    tasks.withType<Test>().configureEach {
+        useJUnitPlatform()
+        testLogging { exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
+    }
 }

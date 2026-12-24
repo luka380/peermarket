@@ -34,14 +34,29 @@ data class ControlAddress(val host: String, val port: Int, val path: String = "/
 class ControlSession internal constructor(private val socket: WebSocketSession) {
     suspend fun send(request: ControlRequest) = socket.outgoing.send(Frame.Text(ControlWire.encode(request)))
 
-    /** The next event, or null when the node has ended the connection. */
+    /**
+     * The next event, or null when the node has ended the connection.
+     *
+     * @throws NoSignOfLife if the connection is still there, but nobody answers at the other end any more.
+     */
     suspend fun next(): ControlEvent? {
         while (true) {
-            val frame = socket.incoming.receiveCatching().getOrNull() ?: return null
+            val received = socket.incoming.receiveCatching()
+            val frame = received.getOrNull()
+            if (frame == null) {
+                if (received.exceptionOrNull()?.message == PING_TIMEOUT) throw NoSignOfLife()
+                return null
+            }
             if (frame is Frame.Text) return ControlWire.decodeEvent(frame.readText())
         }
     }
 }
+
+/** How Ktor explains that a ping was not answered. Other errors mean that the other side has hung up. */
+private const val PING_TIMEOUT = "Ping timeout"
+
+/** The process at the other end is frozen, or its machine cannot be reached any more. */
+class NoSignOfLife : IOException("no sign of life")
 
 /** Says why the connection ends. Gives up if nobody listens any more, because Ktor would wait forever. */
 suspend fun WebSocketSession.hangUp(reason: CloseReason) {
@@ -50,9 +65,19 @@ suspend fun WebSocketSession.hangUp(reason: CloseReason) {
 
 private const val GOODBYE_LIMIT_MS = 1_000L
 
-/** Talks to the control connections of running nodes. */
-class ControlClient : Closeable {
-    val http = HttpClient(CIO) { install(WebSockets) { maxFrameSize = Limits.MAX_PEER_FRAME_BYTES } }
+/**
+ * Talks to the control connections of running nodes. A command may take as long as it needs. But a node that shows no
+ * sign of life for [patienceMs] is given up: an open connection alone does not mean that anybody is there.
+ */
+class ControlClient(private val patienceMs: Long = 10_000) : Closeable {
+    val http =
+        HttpClient(CIO) {
+            install(WebSockets) {
+                maxFrameSize = Limits.MAX_PEER_FRAME_BYTES
+                // Ktor waits twice as long for the answer to a ping.
+                pingIntervalMillis = patienceMs / 2
+            }
+        }
 
     /**
      * Opens a connection for [block]. With [history], the node first repeats its latest lines.
@@ -81,7 +106,9 @@ class ControlClient : Closeable {
      * it first says goodbye, and waits forever if the other side has gone at the wrong moment.
      */
     suspend fun connect(address: ControlAddress, history: Boolean): WebSocketSession =
-        http.webSocketSession(host = address.host, port = address.port, path = "${address.path}?history=$history")
+        withTimeoutOrNull(patienceMs) {
+            http.webSocketSession(host = address.host, port = address.port, path = "${address.path}?history=$history")
+        } ?: throw NoSignOfLife()
 
     /** Asks a node for its status. Returns null if it does not answer in time. */
     suspend fun status(address: ControlAddress): NodeStatus? =

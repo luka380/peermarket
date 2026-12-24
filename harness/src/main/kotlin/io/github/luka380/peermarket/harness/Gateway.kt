@@ -42,8 +42,12 @@ import java.util.concurrent.ConcurrentHashMap
  * The one door from the host into a cluster that runs in containers. It knows the nodes by asking the first ones for
  * their neighbours, those for theirs, and so on, and passes control connections on to exactly these nodes.
  */
-class Gateway(private val seeds: List<ControlAddress>, host: String, port: Int) : Closeable {
-    private val client = ControlClient()
+class Gateway(
+    private val seeds: List<ControlAddress>,
+    host: String,
+    port: Int,
+    private val client: ControlClient = ControlClient(),
+) : Closeable {
     private val nodes = ConcurrentHashMap<NodeId, Peer>()
 
     private val server = embeddedServer(Netty, port = port, host = host) { install(this) }

@@ -22,6 +22,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.io.Closeable
@@ -75,7 +76,10 @@ class ClusterConnection(private val scope: CoroutineScope, private val submit: (
                 )
 
                 is Entrance.Gateway -> {
-                    val text = client.http.get("http://${entrance.host}:${entrance.port}/peers").bodyAsText()
+                    val text =
+                        withTimeout(ANSWER_LIMIT_MS) {
+                            client.http.get("http://${entrance.host}:${entrance.port}/peers").bodyAsText()
+                        }
                     val peers =
                         try {
                             Json.decodeFromString<GatewayPeers>(text).peers
@@ -138,6 +142,7 @@ class ClusterConnection(private val scope: CoroutineScope, private val submit: (
 
     private companion object {
         const val WATCH_PAUSE_MS = 1_500L
+        const val ANSWER_LIMIT_MS = 5_000L
         const val MAX_FAILURES = 4
     }
 }

@@ -72,7 +72,7 @@ private fun runControl(arguments: List<String>): Int {
     if (words.isEmpty()) throw ConfigError(usage)
     // The shell has removed the quotes, the node needs them.
     val command = if (words.size == 1) words.single() else words.joinToString(" ") { if (' ' in it) "\"$it\"" else it }
-    return runBlocking { ControlCommand.run(ControlAddress(address.host, address.port), command, ::println) }
+    return runBlocking { ControlCommand.run(ControlAddress(address.host, address.port), command, print = ::println) }
 }
 
 private fun runNode(arguments: List<String>) {

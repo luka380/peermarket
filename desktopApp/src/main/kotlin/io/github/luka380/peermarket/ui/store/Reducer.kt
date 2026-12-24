@@ -110,7 +110,7 @@ object Reducer {
         if (action.node == state.attached) {
             Step(
                 state.copy(attached = null, nodes = state.nodes - action.node, running = emptyMap(), search = null),
-                listOf(notice("${action.node} has ended. The next node is attached.")),
+                listOf(notice("${action.node} has ended or does not answer any more. The next node is attached.")),
             )
         } else {
             Step(state)

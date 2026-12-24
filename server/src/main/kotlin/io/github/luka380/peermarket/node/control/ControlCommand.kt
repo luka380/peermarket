@@ -10,11 +10,18 @@ import java.io.IOException
 /** `ctl`: sends one command to a running node and prints what the node prints until it is done. */
 object ControlCommand {
     /** Returns the exit code. */
-    suspend fun run(address: ControlAddress, command: String, print: (String) -> Unit): Int {
+    suspend fun run(
+        address: ControlAddress,
+        command: String,
+        client: ControlClient = ControlClient(),
+        print: (String) -> Unit,
+    ): Int {
         var result: Done? = null
+        var connected = false
         try {
-            ControlClient().use { client ->
+            client.use {
                 client.open(address) {
+                    connected = true
                     send(RunCommand(1, command))
                     while (result == null) {
                         when (val event = next() ?: break) {
@@ -26,7 +33,13 @@ object ControlCommand {
                 }
             }
         } catch (_: IOException) {
-            print("[ERROR] no node answers at $address")
+            print(
+                if (connected) {
+                    "[ERROR] the node at $address does not answer any more, so the result is unknown"
+                } else {
+                    "[ERROR] no node answers at $address"
+                },
+            )
             return 1
         }
         val done = result

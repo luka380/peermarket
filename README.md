@@ -100,7 +100,8 @@ LISTEN_PORT=7002 CONTROL_PORT=7902 peermarket
 
 A node takes commands from its terminal, from a file (`peermarket node.env --commands file`), from
 `peermarket ctl --at 127.0.0.1:7902 <command>`, and from the desktop app. It carries them out one after the other. In its
-terminal you can type or pipe in as many as you like. From elsewhere, it refuses more while 1,000 are waiting.
+terminal you can type or pipe in as many as you like. From elsewhere, it refuses more while 1,000 are waiting. `ctl` waits
+as long as a command needs, but gives up when the node shows no sign of life for about 15 seconds.
 
 **Use `stop` to end a node.** Ctrl+C, `docker stop` and closing the terminal are a crash for the others: they notice after
 some seconds and take over. Only `stop` hands everything over first. It also ends commands that are still waiting.

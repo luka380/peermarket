@@ -102,7 +102,7 @@ class RealClusterTest {
 
         suspend fun run(command: String): Pair<Int, List<String>> {
             val printed = ArrayList<String>()
-            val code = withTimeout(LIMIT_MS) { ControlCommand.run(control, command, printed::add) }
+            val code = withTimeout(LIMIT_MS) { ControlCommand.run(control, command, print = printed::add) }
             return code to printed
         }
     }
@@ -348,7 +348,7 @@ class RealClusterTest {
                 1 to listOf("[ERROR] no node answers at 127.0.0.1:1"),
                 ControlAddress("127.0.0.1", 1).let { address ->
                     val lines = ArrayList<String>()
-                    ControlCommand.run(address, "status", lines::add) to lines
+                    ControlCommand.run(address, "status", print = lines::add) to lines
                 },
             )
         }

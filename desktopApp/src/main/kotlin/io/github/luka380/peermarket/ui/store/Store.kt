@@ -1,55 +1,21 @@
 package io.github.luka380.peermarket.ui.store
 
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.consumeAsFlow
+import java.util.concurrent.atomic.AtomicLong
 
-/**
- * MVI store. Holds the single [StateFlow] of [State] and a one-shot [Event]
- * channel. Effect handlers (e.g. WebSocketEffectHandler) subscribe via
- * [registerEffectHandler] and translate [SideEffect]s back into [Action]s.
- */
-class Store(
-    initial: State = State(),
-    private val scope: CoroutineScope = CoroutineScope(Dispatchers.Default + SupervisorJob()),
-) {
-    private val _state = MutableStateFlow(initial)
-    val state: StateFlow<State> = _state.asStateFlow()
+/** Holds the state. Everything that changes it comes through [dispatch] or [submit], one after the other. */
+class Store(private val perform: (SideEffect) -> Unit) {
+    private val mutableState = MutableStateFlow(State())
+    private val lastId = AtomicLong()
+    val state: StateFlow<State> = mutableState
 
-    private val _events = Channel<Event>(capacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
-    val events = _events.consumeAsFlow()
+    fun dispatch(intent: Intent) = apply { Reducer.reduce(it, intent, lastId::incrementAndGet) }
 
-    private val effectHandlers = mutableListOf<(SideEffect) -> Unit>()
+    fun submit(action: Action) = apply { Reducer.reduce(it, action) }
 
-    fun registerEffectHandler(handler: (SideEffect) -> Unit) {
-        effectHandlers += handler
-    }
-
-    fun dispatch(intent: Intent) {
-        val (next, effects) = Reducer.applyIntent(_state.value, intent)
-        _state.value = next
-        deliver(effects)
-    }
-
-    fun submit(action: Action) {
-        val (next, effects) = Reducer.applyAction(_state.value, action)
-        _state.value = next
-        deliver(effects)
-    }
-
-    private fun deliver(effects: List<SideEffect>) {
-        for (effect in effects) {
-            if (effect is SideEffect.EmitEvent) {
-                _events.trySend(effect.event)
-            } else {
-                effectHandlers.forEach { it(effect) }
-            }
-        }
+    private fun apply(reduce: (State) -> Step) {
+        val step = synchronized(this) { reduce(state.value).also { mutableState.value = it.state } }
+        step.effects.forEach(perform)
     }
 }

@@ -1,54 +1,34 @@
 package io.github.luka380.peermarket.ui.store
 
-import io.github.luka380.peermarket.shared.id.NodeId
+import io.github.luka380.peermarket.shared.NodeId
+import io.github.luka380.peermarket.shared.protocol.NodeStatus
+import io.github.luka380.peermarket.ui.cluster.Entrance
 
-/**
- * Immutable MVI state. The whole UI is a function of this.
- */
+/** Everything the window shows. */
 data class State(
-    val attachedNode: NodeId? = null,
-    val attachedHost: String? = null,
-    val attachedPort: Int? = null,
-    val nodes: Map<NodeId, NodeView> = emptyMap(),
-    val links: List<LinkView> = emptyList(),
-    val logs: List<String> = emptyList(),
-    val pendingForms: PendingForms = PendingForms(),
-    val discovered: List<DiscoveredPeer> = emptyList(),
-    val mdnsPeers: List<DiscoveredPeer> = emptyList(),
-    val snapshotPeers: List<DiscoveredPeer> = emptyList(),
-    val settings: Map<String, String> = emptyMap(),
-)
+    val connection: Connection = Connection.None,
+    /** All nodes that could be reached in the last round. */
+    val nodes: Map<NodeId, NodeStatus> = emptyMap(),
+    /** The node that carries out the commands and whose lines are shown. */
+    val attached: NodeId? = null,
+    val lines: List<String> = emptyList(),
+    /** Results of the latest search, null before the first one. */
+    val results: List<SearchResult>? = null,
+    /** Commands without an answer so far, by request id. */
+    val running: Map<Long, String> = emptyMap(),
+    val theme: ThemeChoice = ThemeChoice.SYSTEM,
+) {
+    val attachedNode: NodeStatus? get() = attached?.let(nodes::get)
+}
 
-/** A node found via mDNS browse of `_peermarket._tcp.local.`. */
-data class DiscoveredPeer(
-    val nodeId: String,
-    val host: String,
-    val listenPort: Int,
-    val controlPort: Int,
-)
+sealed interface Connection {
+    data object None : Connection
 
-data class NodeView(
-    val id: NodeId,
-    val host: String,
-    val port: Int,
-    val health: Health,
-    val shards: List<String>,
-    val lamport: Long,
-)
+    data class Opening(val entrance: Entrance) : Connection
 
-enum class Health { LIVE, SUSPECT, DEAD, UNKNOWN }
+    data class Open(val entrance: Entrance) : Connection
+}
 
-data class LinkView(
-    val a: NodeId,
-    val b: NodeId,
-    val rttMs: Int,
-    val simulatedMs: Int,
-)
+data class SearchResult(val item: String, val name: String, val quantity: Int, val owner: String)
 
-data class PendingForms(
-    val listItemName: String = "",
-    val listItemQty: String = "",
-    val searchQuery: String = "",
-    val buyItemId: String = "",
-    val buyQty: String = "",
-)
+enum class ThemeChoice(val label: String) { SYSTEM("System"), LIGHT("Light"), DARK("Dark") }

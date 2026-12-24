@@ -1,181 +1,114 @@
 package io.github.luka380.peermarket.ui.store
 
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
+import io.github.luka380.peermarket.shared.protocol.ControlRequest
+import io.github.luka380.peermarket.shared.protocol.Crash
+import io.github.luka380.peermarket.shared.protocol.RunCommand
+import io.github.luka380.peermarket.shared.protocol.SetDelay
 
-/**
- * Pure: (state, intent|action) → (state, side effects).
- * Real reducers live in this single file because the surface is small;
- * once it grows, split per feature (attach/, market/, graph/, …).
- */
+data class Step(val state: State, val effects: List<SideEffect> = emptyList())
+
+/** All decisions of the app, without side effects: the next state, and what has to be done to get there. */
 object Reducer {
+    private const val MAX_LINES = 2_000
+    private val searchResult =
+        Regex("""\[MARKET-SEARCH-RESULT] item_id:(\S+) name:"([^"]*)" qty:(\d+) owner_id:(\S+)""")
 
-    fun applyIntent(state: State, intent: Intent): Pair<State, List<SideEffect>> = when (intent) {
-        is Intent.AttachTo -> state.copy(
-            attachedHost = intent.host,
-            attachedPort = intent.port,
-        ) to listOf(SideEffect.OpenWebSocket(intent.host, intent.port))
-
-        Intent.Detach -> state.copy(attachedNode = null) to listOf(SideEffect.CloseWebSocket)
-
-        is Intent.FireListItem -> state to listOf(
-            SideEffect.SendControlFrame(
-                typeTag = "CMD_LIST_ITEM",
-                jsonBody = Json.encodeToString(
-                    kotlinx.serialization.json.JsonObject.serializer(),
-                    buildJsonObject {
-                        put("name", intent.name)
-                        put("qty", intent.qty)
-                    },
-                ),
-            )
-        )
-
-        is Intent.FireSearch -> state to listOf(
-            SideEffect.SendControlFrame(
-                "CMD_SEARCH",
-                Json.encodeToString(
-                    kotlinx.serialization.json.JsonObject.serializer(),
-                    buildJsonObject { put("name", intent.name) },
-                ),
-            )
-        )
-
-        is Intent.FireSubscribe -> state to listOf(
-            SideEffect.SendControlFrame(
-                "CMD_SUBSCRIBE",
-                Json.encodeToString(
-                    kotlinx.serialization.json.JsonObject.serializer(),
-                    buildJsonObject {
-                        put("host", intent.host)
-                        put("port", intent.port)
-                    },
-                ),
-            )
-        )
-
-        is Intent.FireBuy -> state to listOf(
-            SideEffect.SendControlFrame(
-                "CMD_BUY",
-                Json.encodeToString(
-                    kotlinx.serialization.json.JsonObject.serializer(),
-                    buildJsonObject {
-                        put("item_id", intent.itemId)
-                        put("qty", intent.qty)
-                    },
-                ),
-            )
-        )
-
-        is Intent.AdjustLatency -> state to listOf(
-            SideEffect.SendControlFrame(
-                "SET_SIMULATED_LATENCY",
-                Json.encodeToString(
-                    kotlinx.serialization.json.JsonObject.serializer(),
-                    buildJsonObject {
-                        // Wire format matches SetSimulatedLatencyBody on the server.
-                        put("peerKey", intent.peer.value)
-                        put("latencyMs", intent.ms)
-                    },
-                ),
-            )
-        )
-
-        is Intent.SetEdgeLatency -> state to listOf(
-            SideEffect.SendOneShotControlFrame(
-                host = intent.sourceHost,
-                port = intent.sourceControlPort,
-                typeTag = "SET_SIMULATED_LATENCY",
-                jsonBody = Json.encodeToString(
-                    kotlinx.serialization.json.JsonObject.serializer(),
-                    buildJsonObject {
-                        put("peerKey", intent.targetPeerKey)
-                        put("latencyMs", intent.ms)
-                    },
-                ),
-            ),
-        )
-
-        is Intent.KillNode -> state to listOf(
-            SideEffect.KillRemote(intent.target),
-            SideEffect.EmitEvent(Event.NodeKilledByUs),
-        )
-
-        is Intent.SetField -> state.copy(pendingForms = intent.update(state.pendingForms)) to emptyList()
-
-        Intent.RequestSettings -> state to listOf(
-            SideEffect.SendControlFrame(
-                "GET_SETTINGS",
-                Json.encodeToString(
-                    kotlinx.serialization.json.JsonObject.serializer(),
-                    buildJsonObject { },
-                ),
-            )
-        )
-
-        is Intent.FireSetSetting -> state to listOf(
-            SideEffect.SendControlFrame(
-                "SET_SETTING",
-                Json.encodeToString(
-                    kotlinx.serialization.json.JsonObject.serializer(),
-                    buildJsonObject {
-                        put("key", intent.key)
-                        put("value", intent.value)
-                    },
-                ),
-            )
-        )
-    }
-
-    fun applyAction(state: State, action: Action): Pair<State, List<SideEffect>> = when (action) {
-        is Action.AttachedToNode -> state.copy(
-            attachedNode = action.nodeId,
-            attachedHost = action.host,
-            attachedPort = action.port,
-        ) to emptyList()
-
-        Action.DetachedFromNode -> state.copy(attachedNode = null) to emptyList()
-
-        is Action.LogLineReceived -> state.copy(logs = (state.logs + action.line).takeLast(5_000)) to emptyList()
-
-        is Action.SnapshotReceived -> {
-            // Keep state.links if the MeshExpansionEngine has already populated
-            // it — its global view is richer than the attached-node star.
-            val nextLinks = if (state.links.isNotEmpty()) state.links else action.links
-            state.copy(nodes = action.nodes, links = nextLinks) to emptyList()
-        }
-
-        is Action.WebSocketError -> state to listOf(SideEffect.EmitEvent(Event.Error(action.message)))
-
-        is Action.DiscoveryListUpdated ->
-            state.copy(mdnsPeers = action.peers, discovered = mergePeers(action.peers, state.snapshotPeers)) to emptyList()
-
-        is Action.SnapshotPeerExpansion ->
-            state.copy(snapshotPeers = action.peers, discovered = mergePeers(state.mdnsPeers, action.peers)) to emptyList()
-
-        is Action.MeshExpansionResult ->
-            state.copy(
-                nodes = action.nodes,
-                links = action.links,
-                snapshotPeers = action.peers,
-                discovered = mergePeers(state.mdnsPeers, action.peers),
-            ) to emptyList()
-
-        is Action.SettingsReceived -> state.copy(settings = action.settings) to emptyList()
-    }
-
-    private fun mergePeers(a: List<DiscoveredPeer>, b: List<DiscoveredPeer>): List<DiscoveredPeer> {
-        // Dedupe by (host, controlPort) — preferring entries that have a non-zero controlPort.
-        val byKey = LinkedHashMap<String, DiscoveredPeer>()
-        for (p in (a + b)) {
-            val key = "${p.host}:${if (p.controlPort > 0) p.controlPort else p.listenPort}"
-            val existing = byKey[key]
-            if (existing == null || (existing.controlPort == 0 && p.controlPort > 0)) {
-                byKey[key] = p
+    fun reduce(state: State, intent: Intent, nextId: () -> Long): Step =
+        when (intent) {
+            is Intent.Connect -> {
+                Step(
+                    State(connection = Connection.Opening(intent.entrance), theme = state.theme),
+                    listOf(SideEffect.StopWatching, SideEffect.Watch(intent.entrance)),
+                )
             }
-        }
-        return byKey.values.sortedBy { it.host + ":" + (if (it.controlPort > 0) it.controlPort else it.listenPort) }
-    }
-}
 
+            Intent.Disconnect -> Step(State(theme = state.theme), listOf(SideEffect.StopWatching))
+
+            is Intent.Attach -> {
+                if (intent.node == state.attached || intent.node !in state.nodes) {
+                    Step(state)
+                } else {
+                    Step(
+                        state.copy(attached = intent.node, lines = emptyList(), running = emptyMap()),
+                        listOf(SideEffect.OpenControl(intent.node)),
+                    )
+                }
+            }
+
+            is Intent.Run -> {
+                val cleared = if (intent.command.startsWith("search ")) state.copy(results = emptyList()) else state
+                send(cleared, intent.command, RunCommand(nextId(), intent.command))
+            }
+
+            is Intent.SetDelay -> {
+                val request = SetDelay(nextId(), intent.neighbour, intent.milliseconds)
+                send(state, "set the delay of ${intent.neighbour}", request)
+            }
+
+            Intent.Crash -> send(state, "crash", Crash(nextId()))
+            Intent.ClearLines -> Step(state.copy(lines = emptyList()))
+            is Intent.ChooseTheme -> Step(state.copy(theme = intent.theme))
+        }
+
+    fun reduce(state: State, action: Action): Step =
+        when (action) {
+            is Action.NodesSeen -> nodesSeen(state, action)
+            is Action.ConnectFailed -> Step(State(theme = state.theme), listOf(notice(action.reason)))
+
+            is Action.LineReceived -> {
+                if (action.node == state.attached) Step(withLine(state, action.line)) else Step(state)
+            }
+
+            is Action.StatusReceived -> Step(state.copy(nodes = state.nodes + (action.status.self.id to action.status)))
+
+            is Action.CommandDone -> {
+                val command = state.running[action.id]
+                val next = state.copy(running = state.running - action.id)
+                Step(next, listOfNotNull(action.error?.let { notice("${command ?: "Command"}: $it") }))
+            }
+
+            is Action.NodeLost -> nodeLost(state, action)
+        }
+
+    private fun send(state: State, name: String, request: ControlRequest): Step =
+        if (state.attached == null) {
+            Step(state, listOf(notice("Choose a node first")))
+        } else {
+            Step(state.copy(running = state.running + (request.id to name)), listOf(SideEffect.Send(request)))
+        }
+
+    private fun nodesSeen(state: State, action: Action.NodesSeen): Step {
+        val entrance =
+            when (val connection = state.connection) {
+                Connection.None -> return Step(state)
+                is Connection.Opening -> connection.entrance
+                is Connection.Open -> connection.entrance
+            }
+        val next = state.copy(connection = Connection.Open(entrance), nodes = action.nodes)
+        // The first node is attached right away, so that the window is useful without another click.
+        val first = action.nodes.keys.minOrNull()
+        return if (state.attached == null && first != null) reduce(next, Intent.Attach(first)) { 0 } else Step(next)
+    }
+
+    private fun nodeLost(state: State, action: Action.NodeLost): Step =
+        if (action.node == state.attached) {
+            Step(
+                state.copy(attached = null, nodes = state.nodes - action.node, running = emptyMap()),
+                listOf(notice("${action.node} has ended. The next node is attached.")),
+            )
+        } else {
+            Step(state)
+        }
+
+    private fun withLine(state: State, line: String): State {
+        val found = searchResult.matchEntire(line)?.destructured
+        val results =
+            found?.let { (item, name, quantity, owner) ->
+                val result = SearchResult(item, name, quantity.toInt(), owner)
+                state.results.orEmpty().filter { it.item != item } + result
+            }
+        return state.copy(lines = (state.lines + line).takeLast(MAX_LINES), results = results ?: state.results)
+    }
+
+    private fun notice(text: String) = SideEffect.Notify(text)
+}

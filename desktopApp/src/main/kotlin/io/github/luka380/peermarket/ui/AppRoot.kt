@@ -1,78 +1,70 @@
 package io.github.luka380.peermarket.ui
 
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.runtime.*
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.github.luka380.peermarket.ui.components.GraphCanvas
-import io.github.luka380.peermarket.ui.screens.attach.AttachBar
-import io.github.luka380.peermarket.ui.screens.log.LogPanel
-import io.github.luka380.peermarket.ui.screens.market.MarketPanel
-import io.github.luka380.peermarket.ui.store.Store
-
-/** Custom dark palette so every panel paints on the same backdrop —
- *  no half-black region from a mismatched LogPanel vs default light theme. */
-private val InspectorScheme = darkColorScheme(
-    primary       = Color(0xFF7CB7FF),
-    onPrimary     = Color(0xFF003258),
-    secondary     = Color(0xFFB7C9DA),
-    background    = Color(0xFF0F1218),
-    onBackground  = Color(0xFFE6E9EF),
-    surface       = Color(0xFF161A22),
-    onSurface     = Color(0xFFE6E9EF),
-    surfaceVariant = Color(0xFF202632),
-    onSurfaceVariant = Color(0xFFCBD2DC),
-    outline       = Color(0xFF3A4250),
-)
+import io.github.luka380.peermarket.ui.components.Panel
+import io.github.luka380.peermarket.ui.components.RingGraph
+import io.github.luka380.peermarket.ui.screens.ConnectBar
+import io.github.luka380.peermarket.ui.screens.LogPanel
+import io.github.luka380.peermarket.ui.screens.MarketPanel
+import io.github.luka380.peermarket.ui.screens.NodePanel
+import io.github.luka380.peermarket.ui.store.Intent
+import io.github.luka380.peermarket.ui.store.State
+import io.github.luka380.peermarket.ui.theme.LocalSignals
+import io.github.luka380.peermarket.ui.theme.PeerMarketTheme
+import kotlinx.coroutines.flow.Flow
 
 @Composable
-fun AppRoot(store: Store) {
-    val state by store.state.collectAsStateWithLifecycle()
-
-    // First-run convenience: if discovery turns up at least one node and the
-    // user hasn't attached anywhere yet, attach to the first one automatically.
-    // The user can Detach + pick another from the dropdown at any time.
-    LaunchedEffect(state.discovered, state.attachedNode) {
-        if (state.attachedNode == null && state.discovered.isNotEmpty()) {
-            val p = state.discovered.firstOrNull { it.controlPort > 0 } ?: return@LaunchedEffect
-            store.dispatch(io.github.luka380.peermarket.ui.store.Intent.AttachTo(p.host, p.controlPort))
-        }
-    }
-
-    MaterialTheme(colorScheme = InspectorScheme) {
+fun AppRoot(state: State, notices: Flow<String>, dispatch: (Intent) -> Unit) {
+    PeerMarketTheme(state.theme) {
+        val snackbar = remember { SnackbarHostState() }
+        LaunchedEffect(notices) { notices.collect { snackbar.showSnackbar(it, withDismissAction = true) } }
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Column(Modifier.fillMaxSize().padding(12.dp)) {
-                AttachBar(state, store::dispatch)
-                Spacer(Modifier.height(8.dp))
-                Row(Modifier.fillMaxWidth().weight(1f)) {
-                    Surface(
-                        Modifier.weight(2f).fillMaxHeight().padding(end = 8.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 1.dp,
-                    ) {
-                        GraphCanvas(state, store::dispatch)
+            Box {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ConnectBar(state, dispatch)
+                    Box(Modifier.fillMaxWidth().height(3.dp)) {
+                        if (state.running.isNotEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
                     }
-                    Surface(
-                        Modifier.weight(1f).fillMaxHeight(),
-                        color = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 1.dp,
-                    ) {
-                        MarketPanel(state, store::dispatch)
+                    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Panel("Ring", Modifier.weight(3f).fillMaxWidth()) {
+                                if (state.nodes.isEmpty()) {
+                                    Text(
+                                        "The nodes appear here once you are connected.",
+                                        color = LocalSignals.current.quiet,
+                                    )
+                                } else {
+                                    RingGraph(state.nodes, state.attached) { dispatch(Intent.Attach(it)) }
+                                }
+                            }
+                            LogPanel(state, dispatch, Modifier.weight(2f).fillMaxWidth())
+                        }
+                        NodePanel(state.attachedNode, dispatch, Modifier.width(370.dp).fillMaxHeight())
+                        MarketPanel(state, dispatch, Modifier.width(430.dp).fillMaxHeight())
                     }
                 }
-                Spacer(Modifier.height(8.dp))
-                Surface(
-                    Modifier.fillMaxWidth().height(220.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    tonalElevation = 2.dp,
-                ) {
-                    LogPanel(state)
-                }
+                SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
             }
         }
     }

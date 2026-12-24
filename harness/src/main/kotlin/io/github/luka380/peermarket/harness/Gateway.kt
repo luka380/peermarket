@@ -5,8 +5,8 @@ import io.github.luka380.peermarket.shared.NodeId
 import io.github.luka380.peermarket.shared.Peer
 import io.github.luka380.peermarket.shared.control.ControlAddress
 import io.github.luka380.peermarket.shared.control.ControlClient
+import io.github.luka380.peermarket.shared.control.hangUp
 import io.github.luka380.peermarket.shared.protocol.GatewayPeers
-import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -15,6 +15,7 @@ import io.ktor.server.application.install
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
 import io.ktor.server.request.header
+import io.ktor.server.request.host
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
@@ -24,13 +25,15 @@ import io.ktor.server.websocket.webSocket
 import io.ktor.websocket.CloseReason
 import io.ktor.websocket.Frame
 import io.ktor.websocket.WebSocketSession
-import io.ktor.websocket.close
 import io.ktor.websocket.readText
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.serialization.json.Json
 import java.io.Closeable
 import java.util.concurrent.ConcurrentHashMap
@@ -66,7 +69,7 @@ class Gateway(private val seeds: List<ControlAddress>, host: String, port: Int) 
         }
         application.routing {
             get("/peers") {
-                if (call.request.header(HttpHeaders.Origin) != null) {
+                if (call.request.header(HttpHeaders.Origin) != null || !isLocalName(call.request.host())) {
                     call.respond(HttpStatusCode.Forbidden)
                 } else {
                     val answer = GatewayPeers(nodes.values.sortedBy { it.id })
@@ -76,9 +79,9 @@ class Gateway(private val seeds: List<ControlAddress>, host: String, port: Int) 
             webSocket("/nodes/{id}/control") {
                 val node = nodes[NodeId(call.parameters["id"].orEmpty())]
                 if (call.request.header(HttpHeaders.Origin) != null) {
-                    close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "not for web pages"))
+                    hangUp(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "not for web pages"))
                 } else if (node == null) {
-                    close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "there is no such node"))
+                    hangUp(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "there is no such node"))
                 } else {
                     tunnel(this, node, history = call.request.queryParameters["history"] == "true")
                 }
@@ -88,28 +91,38 @@ class Gateway(private val seeds: List<ControlAddress>, host: String, port: Int) 
 
     private suspend fun tunnel(outside: WebSocketSession, node: Peer, history: Boolean) {
         try {
-            client.http.webSocket(
-                host = node.controlHost,
-                port = node.controlPort,
-                path = "/control?history=$history",
-            ) {
-                val inside = this
+            val inside = client.connect(ControlAddress(node.controlHost, node.controlPort), history)
+            try {
                 coroutineScope {
                     val requests = launch { pass(outside, inside) }
-                    pass(inside, outside)
-                    requests.cancel()
+                    val answers = launch { pass(inside, outside) }
+                    // Whichever side goes first, the other one is of no use any more.
+                    select {
+                        requests.onJoin {}
+                        answers.onJoin {}
+                    }
+                    coroutineContext.cancelChildren()
                 }
+            } finally {
+                inside.cancel()
             }
         } catch (_: Exception) {
             currentCoroutineContext().ensureActive()
             // The node is gone. Closing the outer connection says so.
         }
-        outside.close(CloseReason(CloseReason.Codes.GOING_AWAY, "the node has ended the connection"))
+        outside.hangUp(CloseReason(CloseReason.Codes.GOING_AWAY, "the node has ended the connection"))
     }
 
     private suspend fun pass(from: WebSocketSession, to: WebSocketSession) {
         for (frame in from.incoming) if (frame is Frame.Text) to.send(Frame.Text(frame.readText()))
     }
+
+    /**
+     * A web page can make its own name point to this address, and then ask without an Origin. The name still shows it:
+     * it has a dot in it, unlike the names of machines in a local network and in Docker.
+     */
+    private fun isLocalName(host: String): Boolean =
+        '.' !in host || ':' in host || host.all { it.isDigit() || it == '.' }
 
     private companion object {
         const val EXPLORE_PAUSE_MS = 2_000L

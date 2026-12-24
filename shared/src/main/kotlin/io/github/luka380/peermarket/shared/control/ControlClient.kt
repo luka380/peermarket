@@ -9,12 +9,15 @@ import io.github.luka380.peermarket.shared.protocol.NodeStatus
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.websocket.WebSockets
-import io.ktor.client.plugins.websocket.webSocket
+import io.ktor.client.plugins.websocket.webSocketSession
+import io.ktor.websocket.CloseReason
 import io.ktor.websocket.Frame
 import io.ktor.websocket.WebSocketSession
+import io.ktor.websocket.close
 import io.ktor.websocket.readText
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -40,6 +43,13 @@ class ControlSession internal constructor(private val socket: WebSocketSession) 
     }
 }
 
+/** Says why the connection ends. Gives up if nobody listens any more, because Ktor would wait forever. */
+suspend fun WebSocketSession.hangUp(reason: CloseReason) {
+    withTimeoutOrNull(GOODBYE_LIMIT_MS) { close(reason) }
+}
+
+private const val GOODBYE_LIMIT_MS = 1_000L
+
 /** Talks to the control connections of running nodes. */
 class ControlClient : Closeable {
     val http = HttpClient(CIO) { install(WebSockets) { maxFrameSize = Limits.MAX_PEER_FRAME_BYTES } }
@@ -51,8 +61,11 @@ class ControlClient : Closeable {
      */
     suspend fun open(address: ControlAddress, history: Boolean = false, block: suspend ControlSession.() -> Unit) {
         try {
-            http.webSocket(host = address.host, port = address.port, path = "${address.path}?history=$history") {
-                ControlSession(this).block()
+            val socket = connect(address, history)
+            try {
+                ControlSession(socket).block()
+            } finally {
+                socket.cancel()
             }
         } catch (e: IOException) {
             throw e
@@ -62,6 +75,13 @@ class ControlClient : Closeable {
             throw IOException("there is no PeerMarket node at $address", e)
         }
     }
+
+    /**
+     * Opens a raw connection, which the caller has to cancel. The function `webSocket` of Ktor would do that itself, but
+     * it first says goodbye, and waits forever if the other side has gone at the wrong moment.
+     */
+    suspend fun connect(address: ControlAddress, history: Boolean): WebSocketSession =
+        http.webSocketSession(host = address.host, port = address.port, path = "${address.path}?history=$history")
 
     /** Asks a node for its status. Returns null if it does not answer in time. */
     suspend fun status(address: ControlAddress): NodeStatus? =

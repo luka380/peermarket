@@ -1,5 +1,6 @@
 import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
 import org.jlleitschuh.gradle.ktlint.KtlintExtension
+import java.time.Duration
 
 plugins {
     alias(libs.plugins.kotlin.jvm) apply false
@@ -25,6 +26,9 @@ subprojects {
     dependencies { "testImplementation"(kotlin("test")) }
     tasks.withType<Test>().configureEach {
         useJUnitPlatform()
+        // A test that hangs has to fail. The long tests in the server module set their own limits.
+        systemProperty("junit.jupiter.execution.timeout.testable.method.default", "5 m")
+        timeout = Duration.ofMinutes(20)
         testLogging { exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
     }
 }

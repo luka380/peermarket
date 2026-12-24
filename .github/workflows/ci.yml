@@ -15,7 +15,7 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,9 +27,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - name: Library with which the desktop app draws, also without a display
         run: sudo apt-get update -q && sudo apt-get install -yq libegl1 libgl1 xvfb x11-utils
+      # Every step has its own limit, so that one that hangs fails soon and says which one it was.
       - name: Formatting, compilation and tests
+        timeout-minutes: 20
         run: ./gradlew build
       - name: The desktop app opens its window
+        timeout-minutes: 5
         run: |
           xvfb-run --auto-servernum sh -c '
             ./gradlew :desktopApp:run &
@@ -39,6 +42,7 @@ jobs:
             done
             exit 1'
       - name: Random test with other seeds than usual
+        timeout-minutes: 15
         run: ./gradlew :server:chaos -Pruns=60 -Pfirst=$((GITHUB_RUN_NUMBER * 100))
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
@@ -55,8 +59,13 @@ jobs:
           persist-credentials: false
       - name: Start the demo cluster
         run: ./demo.sh start
-      - name: List, search, buy, kill a node, take over
-        run: ./demo.sh tour
+        timeout-minutes: 10
+      - name: List, search, buy, kill a node, take over, and all of it again
+        run: ./demo.sh tour && ./demo.sh tour
+        timeout-minutes: 5
+      - name: End all containers and start them again at the same addresses
+        run: docker compose down && ./demo.sh start && ./demo.sh tour
+        timeout-minutes: 5
       - name: Show the lines of all nodes
         if: failure()
         run: docker compose logs

@@ -244,7 +244,7 @@ class AppTest {
 
             val neighbour = nodes[2].id
             onNodeWithContentDescription("Delay to $neighbour").performScrollTo()
-                .performSemanticsAction(SemanticsActions.SetProgress) { it(700f) }
+                .performSemanticsAction(SemanticsActions.SetProgress) { setTo -> assertTrue(setTo(700f)) }
             waitUntil(timeoutMillis = LIMIT_MS) {
                 chosen.status()?.neighbours?.find { it.peer.id.value == neighbour }?.simulatedDelayMs in 690..710
             }

@@ -287,7 +287,9 @@ class RealClusterTest {
                     listOf("x".repeat(Limits.MAX_PEER_FRAME_BYTES.toInt() + 1)),
                 )) {
                     client.talk(nodes[0].port, "/peer") {
-                        texts.forEach { runCatching { outgoing.send(Frame.Text(it)) } }
+                        for (text in texts) {
+                            val _ = runCatching { outgoing.send(Frame.Text(text)) }
+                        }
                         while (!incoming.receiveCatching().isClosed) continue
                     }
                 }

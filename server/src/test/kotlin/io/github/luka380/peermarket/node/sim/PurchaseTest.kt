@@ -58,7 +58,7 @@ class PurchaseTest {
                 settle(90_000)
                 val turns = History.purchases(lines, nodes.associate { it.id to listOf(1, 1) }).sortedBy { it.acquired }
                 assertEquals(16, turns.size)
-                turns.zipWithNext { a, b ->
+                turns.zipWithNext().forEach { (a, b) ->
                     assertTrue(
                         a.released!! <= b.acquired!!,
                         "${a.buyer} and ${b.buyer} have their turn at the same time",

@@ -35,7 +35,7 @@ class HangUpTest {
                     withTimeout(LIMIT_MS) {
                         ControlClient().use { client ->
                             client.open(ControlAddress("127.0.0.1", port)) {
-                                runCatching { send(tooLong) }
+                                val _ = runCatching { send(tooLong) }
                                 while (next() != null) continue
                             }
                         }

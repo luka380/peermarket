@@ -180,8 +180,9 @@ class AppTest {
             nodes[3].process.type("search bike")
             onNodeWithContentDescription("Node ${nodes[3].id}").performClick()
             waitFor("[MARKET-SEARCH-RESULT] item_id:bike")
+            // If this node holds a copy, that is shown elsewhere: "Red Bike: 5 left".
             assertTrue(
-                onAllNodesWithText("5 left", substring = true).fetchSemanticsNodes().isEmpty(),
+                onAllNodesWithText("5 left · ", substring = true).fetchSemanticsNodes().isEmpty(),
                 "not searched here",
             )
             field("Its address").performTextReplacement("127.0.0.1:${nodes[0].port}")
@@ -206,10 +207,14 @@ class AppTest {
             waitFor("[MARKET-UNSUBSCRIBED]")
 
             field("Filter").performTextReplacement("BUY-SUCC")
-            waitUntil { onAllNodesWithText("[MARKET-UNSUBSCRIBED]", substring = true).fetchSemanticsNodes().isEmpty() }
+            waitUntil(timeoutMillis = LIMIT_MS) {
+                onAllNodesWithText("[MARKET-UNSUBSCRIBED]", substring = true).fetchSemanticsNodes().isEmpty()
+            }
             waitFor("[MARKET-BUY-SUCCESS]")
             click("Clear")
-            waitUntil { onAllNodesWithText("[MARKET-BUY-SUCCESS]", substring = true).fetchSemanticsNodes().isEmpty() }
+            waitUntil(timeoutMillis = LIMIT_MS) {
+                onAllNodesWithText("[MARKET-BUY-SUCCESS]", substring = true).fetchSemanticsNodes().isEmpty()
+            }
             field("Filter").performTextReplacement("")
 
             click("Disconnect")

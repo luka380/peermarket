@@ -18,9 +18,9 @@ subprojects {
 
     configure<KotlinJvmProjectExtension> {
         jvmToolchain(21)
-        compilerOptions { allWarningsAsErrors = true }
+        compilerOptions { allWarningsAsErrors.set(true) }
     }
-    configure<KtlintExtension> { version = rootProject.libs.versions.ktlint }
+    configure<KtlintExtension> { version.set(rootProject.libs.versions.ktlint.asProvider()) }
 
     dependencies { "testImplementation"(kotlin("test")) }
     tasks.withType<Test>().configureEach {

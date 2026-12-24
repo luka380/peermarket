@@ -27,7 +27,7 @@ logback = { module = "ch.qos.logback:logback-classic", version.ref = "logback" }
 jmdns = { module = "org.jmdns:jmdns", version.ref = "jmdns" }
 
 compose-material3 = { module = "org.jetbrains.compose.material3:material3", version.ref = "compose" }
-compose-ui-test = { module = "org.jetbrains.compose.ui:ui-test-junit4", version.ref = "compose" }
+compose-ui-test = { module = "org.jetbrains.compose.ui:ui-test", version.ref = "compose" }
 lifecycle-runtime-compose = { module = "org.jetbrains.androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }
 
 [plugins]

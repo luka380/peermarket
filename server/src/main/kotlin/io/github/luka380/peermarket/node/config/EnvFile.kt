@@ -1,37 +1,20 @@
 package io.github.luka380.peermarket.node.config
 
-import java.nio.file.Files
-import java.nio.file.Path
-
+/** Reads `KEY=value` lines. Empty lines and lines starting with # are skipped, quotes around a value are removed. */
 object EnvFile {
-
-    fun parse(text: String): Map<String, String> {
-        val out = LinkedHashMap<String, String>()
-        text.lineSequence().forEachIndexed { idx, raw ->
-            val line = raw.trim()
-            if (line.isEmpty() || line.startsWith("#")) return@forEachIndexed
-            val eq = line.indexOf('=')
-            require(eq > 0) { "invalid .env line ${idx + 1}: \"$raw\"" }
-            val key = line.substring(0, eq).trim()
-            require(key.isNotEmpty()) { "empty key on line ${idx + 1}" }
-            val rawVal = line.substring(eq + 1).trim()
-            out[key] = stripQuotes(rawVal)
-        }
-        return out
-    }
-
-    fun parseFile(path: Path): Map<String, String> {
-        require(Files.exists(path)) { ".env file not found: $path" }
-        return parse(Files.readString(path))
-    }
-
-    private fun stripQuotes(s: String): String {
-        if (s.length >= 2) {
-            val a = s.first(); val b = s.last()
-            if ((a == '"' && b == '"') || (a == '\'' && b == '\'')) {
-                return s.substring(1, s.length - 1)
+    fun parse(text: String): Map<String, String> =
+        text.lineSequence()
+            .map { it.trim() }
+            .withIndex()
+            .filter { (_, line) -> line.isNotEmpty() && !line.startsWith("#") }
+            .associate { (index, line) ->
+                val separator = line.indexOf('=')
+                if (separator < 1) throw ConfigError("line ${index + 1} is not of the form KEY=value")
+                line.substring(0, separator).trim() to unquote(line.substring(separator + 1).trim())
             }
-        }
-        return s
+
+    private fun unquote(value: String): String {
+        val quoted = value.length >= 2 && value.first() == value.last() && value.first() in "\"'"
+        return if (quoted) value.substring(1, value.length - 1) else value
     }
 }

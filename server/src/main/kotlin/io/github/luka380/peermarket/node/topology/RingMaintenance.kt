@@ -180,15 +180,16 @@ class RingMaintenance(
 
     private suspend fun tryLost() {
         lost.entries.removeIf { it.value.second < runtime.now() }
-        val (peer, until) = lost.values.randomOrNull(runtime.random) ?: return
+        val (peer, _) = lost.values.randomOrNull(runtime.random) ?: return
         val answering = links.probe(peer.host, peer.port)
         if (answering?.id == peer.id) {
             unreachable -= peer.id
             learn(listOf(peer))
             // A link is opened even if there are better neighbours, so that both parts of a split network meet again.
             open(peer)
-        } else {
-            lost[peer.id] = peer to until
+        } else if (answering != null) {
+            // Another node has the address by now, and no two can have it. So the lost one is never coming back.
+            lost -= peer.id
         }
     }
 

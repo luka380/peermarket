@@ -105,7 +105,12 @@ class Subscriptions(
 
     private suspend fun renew(subscription: Subscription): Boolean {
         val reply = ask(subscription.publisher.id, Subscribe(subscription.last)) ?: return false
-        if (subscription.last == null) subscription.last = reply.latest
+        val last = subscription.last ?: reply.latest.also { subscription.last = it }
+        // A seller remembers only its newest listings.
+        val forgotten = (reply.missed.minOfOrNull { it.number } ?: 0) - last - 1
+        if (forgotten > 0) {
+            log.node("$forgotten older listings of ${subscription.publisher.id} were missed, search finds them")
+        }
         show(subscription, reply.missed)
         return true
     }

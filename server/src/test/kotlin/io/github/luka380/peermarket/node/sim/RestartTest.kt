@@ -81,4 +81,18 @@ class RestartTest {
             }
             enterTogether(listOf(create()), limitMs = 5_000)
         }
+
+    @Test
+    fun `nobody goes on looking for a dead node at an address where another one answers by now`() =
+        simulate {
+            val nodes = start(5)
+            settle(20_000)
+            nodes[2].kill(silent = true)
+            settle(30_000)
+            restart(nodes[2])
+            settle(60_000)
+            network.attempts.clear()
+            settle(60_000)
+            assertEquals(0, network.attempts.count { it == nodes[2].port })
+        }
 }

@@ -145,8 +145,9 @@ each. It cannot miss a confirmed listing, and never shows more stock than was le
 number of shards for which there was no majority. The stock may already include a purchase that is still being confirmed.
 
 A seller numbers its new listings. Subscribers renew their subscription every five seconds and say up to which
-number they know them. So every message may be lost, and each listing is still announced exactly once. The
-subscription belongs to an address and goes on when the seller is restarted there.
+number they know them. So every message may be lost, and each listing is still announced exactly once. A seller
+remembers its newest 1,000 listings; whoever was away for more than that is told how many are missing. The subscription
+belongs to an address and goes on when the seller is restarted there.
 
 ## Input from outside `transport/`, `Validation.kt`
 

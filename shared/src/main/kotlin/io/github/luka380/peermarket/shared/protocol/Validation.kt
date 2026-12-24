@@ -48,7 +48,9 @@ fun Message.isSensible(): Boolean =
         is HandOver -> owner.isSensible() && items.size <= MAX_HANDED_OVER_AT_ONCE &&
             items.all { Limits.isIdentifier(it.value) }
         is HandedOver -> items.all { Limits.isIdentifier(it.value) }
-        is Ok, is Ping, is Pong, is Find, is WitnessReply, is Bye, is CanHold, is LockWaiting, is Subscribe -> true
+        is Ok, is Ping, is Pong, is Find, is WitnessReply, is Bye, is RenewContact, is CanHold, is LockWaiting,
+        is Subscribe,
+        -> true
     }
 
 fun Peer.isSensible(): Boolean =

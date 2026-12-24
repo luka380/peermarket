@@ -219,7 +219,7 @@ Written in Kotlin for Java 21, with coroutines, Ktor and Compose.
 - **Two networks stay two.** They never merge, so the bootstrap server lets nobody start a second one while the first may only
   be cut off. That has two limits. If no known member can be reached, a newcomer has to wait up to ten minutes. If a split
   lasts longer than that, a newcomer on the side of the server starts a second network. And a bootstrap server that is
-  restarted without its file (`peermarket bootstrap 7000 contacts`, as in the demo) knows nobody for up to a minute.
+  restarted without its file (`peermarket bootstrap 7000 contacts`, as in the demo) knows nobody for about a minute.
 - **Size.** A shard holds at most 2,000 listings, so the market about 100,000. A search shows at most 500 per node.
 - After a split, a listing that was taken over stays with its new owner, even if the old one returns.
 - There is no money in it: buying lowers a number.

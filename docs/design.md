@@ -36,9 +36,10 @@ nothing arrives although the neighbour is alive has been given up by the other s
 ### The way in `discovery/`
 
 The bootstrap server names one random member to a newcomer and is not needed for anything else. Every node registers there
-once. After that, only the node that is responsible for the start of the ring names one random living member per
-minute. This is one line per minute for the whole network, no matter how large it is, and it is enough for a server that was
-cut off or has lost its memory to find the network again.
+once. After that, one random living member is named per minute. The node that is responsible for the start of the ring
+begins with this. If it does not use the bootstrap server (`DISCOVERY`), it passes the task on along the ring, to the first
+node that does. This is about one line per minute for the whole network, no matter how large it is, and it is enough for a
+server that was cut off or has lost its memory to find the network again.
 
 The difficult question is when a newcomer may start a new network. Two networks could not be merged, so it should not
 happen while another one exists. A newcomer that cannot reach a member reports it, and the server looks for itself:

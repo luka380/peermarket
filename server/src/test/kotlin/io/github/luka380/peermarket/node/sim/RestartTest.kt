@@ -70,6 +70,40 @@ class RestartTest {
         }
 
     @Test
+    fun `one node that uses the bootstrap server is enough for it to hear of the network again`() {
+        // Its place on the ring must not matter, so each node is the one in turn.
+        for (user in 0..<6) {
+            simulate(seed = user.toLong()) {
+                start(6)
+                nodes[user].enter()
+                settle(20_000)
+                bootstrap.restart(withFile = false)
+                settle(90_000)
+                assertTrue(bootstrap.known.isNotEmpty(), "only node $user uses the bootstrap server")
+                enterTogether(listOf(create()), limitMs = 20_000)
+                assertOneNetwork()
+            }
+        }
+    }
+
+    @Test
+    fun `the bootstrap server hears once a minute from the whole network, whoever uses it`() {
+        for (users in listOf(1, 4, 12)) {
+            simulate(seed = users.toLong()) {
+                start(12)
+                nodes.shuffled(random).take(users).forEach { it.enter() }
+                settle(60_000)
+                val before = bootstrap.registrations
+                settle(20 * 60_000)
+                assertTrue(
+                    bootstrap.registrations - before in 17..23,
+                    "$users users: ${bootstrap.registrations - before}",
+                )
+            }
+        }
+    }
+
+    @Test
     fun `whoever stops is no longer a contact`() =
         simulate(seed = 5) {
             enterTogether(List(3) { create() })

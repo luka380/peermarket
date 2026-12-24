@@ -71,6 +71,14 @@ data class WitnessReply(val alive: Boolean) : Message
 @SerialName("BYE")
 data object Bye : Message
 
+/**
+ * The bootstrap server should hear from the network again. Passed on along the ring, from its start to the first node
+ * that uses a bootstrap server.
+ */
+@Serializable
+@SerialName("RENEW_CONTACT")
+data object RenewContact : Message
+
 // ---- Replica groups ----
 
 /** Asks whether a node could become a member of a group. One that is about to stop, or cannot be reached, could not. */

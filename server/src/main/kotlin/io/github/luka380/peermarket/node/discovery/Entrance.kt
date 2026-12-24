@@ -4,6 +4,7 @@ import io.github.luka380.peermarket.node.MarketNode
 import io.github.luka380.peermarket.node.NodeRuntime
 import io.github.luka380.peermarket.node.config.DiscoveryMethod
 import io.github.luka380.peermarket.node.config.NodeConfig
+import io.github.luka380.peermarket.shared.Peer
 import kotlinx.coroutines.delay
 
 /** Brings a node into the network, and keeps trying until that has worked. */
@@ -30,8 +31,8 @@ class Entrance(
         }
         local?.advertise(node.self.id.value, node.self.port)
         if (bootstrap != null) {
+            node.onRenewContact = { member -> name(bootstrap, member) }
             register(bootstrap)
-            runtime.repeat({ REGISTER_MS }) { register(bootstrap) }
         }
     }
 
@@ -75,17 +76,27 @@ class Entrance(
         return false
     }
 
-    /**
-     * Every node registers itself once, when it has joined. Later the network itself names one member per minute, no
-     * matter how many nodes it has. So a bootstrap server that was cut off or has lost its memory still finds it.
-     */
+    /** Every node registers itself once. What the server hears later is up to [MarketNode.onRenewContact]. */
     private suspend fun register(bootstrap: Bootstrap) {
-        val member = if (registered) node.memberToRecommend() ?: return else node.self
-        when (bootstrap.ask(Register(Contact(member.host, member.port), node.networkId ?: return))) {
-            Registered -> registered = true
+        registered = name(bootstrap, node.self)
+        if (registered) return
+        runtime.launch {
+            while (!registered) {
+                delay(REGISTER_MS)
+                registered = name(bootstrap, node.self)
+            }
+        }
+    }
+
+    /** Names a [member] to whom newcomers can be sent. Returns whether the bootstrap server has accepted it. */
+    private suspend fun name(bootstrap: Bootstrap, member: Peer): Boolean {
+        val reply = bootstrap.ask(Register(Contact(member.host, member.port), node.networkId ?: return false))
+        when (reply) {
+            Registered -> return true
             OtherNetwork -> say("the bootstrap server sends newcomers to another network, so there are two now")
             else -> if (!registered) say("the bootstrap server has not heard yet that this node has joined")
         }
+        return false
     }
 
     private fun sayWaiting() =

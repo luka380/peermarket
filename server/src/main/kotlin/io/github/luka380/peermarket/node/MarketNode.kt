@@ -50,6 +50,7 @@ import io.github.luka380.peermarket.shared.protocol.Notify
 import io.github.luka380.peermarket.shared.protocol.Ping
 import io.github.luka380.peermarket.shared.protocol.Pong
 import io.github.luka380.peermarket.shared.protocol.Prepare
+import io.github.luka380.peermarket.shared.protocol.RenewContact
 import io.github.luka380.peermarket.shared.protocol.Repair
 import io.github.luka380.peermarket.shared.protocol.Seal
 import io.github.luka380.peermarket.shared.protocol.Search
@@ -83,6 +84,13 @@ class MarketNode(
     val joined: Boolean get() = entered.isCompleted
     private val entered = CompletableDeferred<Unit>()
     private var stopping = false
+
+    /**
+     * Tells the bootstrap server about a living member, if this node uses one. The network does this about once a minute,
+     * no matter how many nodes it has. So a server that was cut off or has lost its memory still finds it.
+     */
+    var onRenewContact: (suspend (Peer) -> Unit)? = null
+    private var renewedAt: Long? = null
 
     private val clock = LamportClock()
     private val shaper = LatencyShaper(settings, runtime.random)
@@ -172,18 +180,24 @@ class MarketNode(
         runtime.repeat({ GroupKeeper.ROUND_MS }) { keeper.compareCopies() }
         runtime.repeat({ Takeover.ROUND_MS }) { takeover.round() }
         runtime.repeat({ Subscriptions.ROUND_MS }) { subscriptions.round() }
+        runtime.repeat({ RENEW_MS }) { if (table.isResponsibleFor(0UL)) renewContact() }
     }
 
     suspend fun awaitJoined() = entered.await()
 
-    /**
-     * A living member to whom newcomers can be sent, if it is up to this node to name one. That is so for the one node
-     * that is responsible for the start of the ring.
-     */
-    fun memberToRecommend(): Peer? {
-        if (!joined || stopping || !table.isResponsibleFor(0UL)) return null
-        val healthy = links.all.map { it.peer }.filterNot { detector.isSuspected(it.id) }
-        return (healthy + self).random(runtime.random)
+    /** Names a member to the bootstrap server, or passes this on along the ring if this node does not use one. */
+    private suspend fun renewContact() {
+        // While nodes disagree about the ring, this may arrive from two sides or go round in circles.
+        if (renewedAt?.let { runtime.now() - it < RENEW_MS / 2 } == true) return
+        renewedAt = runtime.now()
+        val name = onRenewContact
+        if (name == null || stopping) {
+            val next = ring.successors.firstOrNull { !detector.isSuspected(it.id) } ?: table.successor
+            next?.let { overlay.tell(it.id, RenewContact) }
+        } else {
+            val healthy = links.all.map { it.peer }.filterNot { detector.isSuspected(it.id) }
+            name((healthy + self).random(runtime.random))
+        }
     }
 
     /** Serves a connection from another node until it ends. May be called from any thread. */
@@ -239,6 +253,8 @@ class MarketNode(
             is Find -> return ring.onFind(message)
             is WitnessRequest -> return witness.testify(message)
             is Bye -> ring.forget(from)
+            // It ends at the start of the ring, if nobody uses a bootstrap server.
+            is RenewContact -> if (!table.isResponsibleFor(0UL)) renewContact()
             is CanHold -> return keeper.answer()
             is Groups -> message.groups.forEach(directory::learn)
             is Prepare -> return store.answer(message)
@@ -339,6 +355,7 @@ class MarketNode(
 
     private companion object {
         const val MAX_SHOWN = 200
+        const val RENEW_MS = 60_000L
         const val HAND_OVER_LIMIT_MS = 20_000L
         const val HAND_OVER_AT_ONCE = 50
         const val HAND_OVER_LISTINGS_LIMIT_MS = 60_000L

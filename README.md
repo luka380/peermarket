@@ -34,8 +34,8 @@ flowchart LR
     T[Command line] --> A
 ```
 
-The bootstrap server only names one node to each newcomer. The gateway is needed only for the desktop app, and only if
-the nodes run in containers.
+The bootstrap server only names one node to each newcomer, and hears once a minute from the network that it still exists.
+The gateway is needed only for the desktop app, and only if the nodes run in containers.
 
 ## Trying it out
 
@@ -53,7 +53,8 @@ time takes some minutes. Then
 ```
 
 shows what the cluster can do: it lists an item, searches for it, lets three nodes compete for it, kills the seller, waits
-for the takeover, and buys the rest. To do it yourself, at any node:
+for the takeover, buys the rest, and starts the ended nodes again. You can repeat it as often as you like. To do it
+yourself, at any node:
 
 ```bash
 docker compose exec node-3 peermarket ctl list_item bike "Red Bike" 5
@@ -61,7 +62,8 @@ docker compose exec node-5 peermarket ctl buy bike 2
 docker compose logs -f node-5
 ```
 
-`./demo.sh stop` removes everything again.
+`./demo.sh stop` removes everything again. If you only end the containers (`docker compose down`), the next
+`./demo.sh start` begins with a new, empty market.
 
 ### The desktop app
 
@@ -71,26 +73,37 @@ attach to it. All commands are then carried out by that node. Linux needs the pa
 
 ### Without Docker
 
-With Java 21 installed, build the program and start a bootstrap server and as many nodes as you like, each in its own
-terminal:
+With Java 21 installed, build the program once:
 
 ```bash
 ./gradlew :server:installDist
+cp node.env.example node.env
+```
+
+Then start a bootstrap server and as many nodes as you like, each in its own terminal in this folder. The first line makes
+`peermarket` known to a terminal, so every new one needs it.
+
+```bash
 export PATH="$PWD/server/build/install/peermarket/bin:$PATH"
 peermarket bootstrap 7000
 ```
 
 ```bash
-cp node.env.example node.env
+export PATH="$PWD/server/build/install/peermarket/bin:$PATH"
 LISTEN_PORT=7001 CONTROL_PORT=7901 peermarket
 ```
 
 ```bash
+export PATH="$PWD/server/build/install/peermarket/bin:$PATH"
 LISTEN_PORT=7002 CONTROL_PORT=7902 peermarket
 ```
 
 A node takes commands from its terminal, from a file (`peermarket node.env --commands file`), from
-`peermarket ctl --at 127.0.0.1:7902 <command>`, and from the desktop app.
+`peermarket ctl --at 127.0.0.1:7902 <command>`, and from the desktop app. It carries them out one after the other. In its
+terminal you can type or pipe in as many as you like. From elsewhere, it refuses more while 1,000 are waiting.
+
+**Use `stop` to end a node.** Ctrl+C, `docker stop` and closing the terminal are a crash for the others: they notice after
+some seconds and take over. Only `stop` hands everything over first. It also ends commands that are still waiting.
 
 | Command | |
 |---|---|
@@ -117,7 +130,7 @@ start if a required setting is missing or a value makes no sense.
 | `BOOTSTRAP_HOST`, `BOOTSTRAP_PORT` | required for `bootstrap` | where to ask for a first contact |
 | `DISCOVERY` | `bootstrap` | any of `bootstrap`, `static` and `mdns` (local network), separated by commas |
 | `STATIC_PEERS` | required for `static` | nodes to try, as `host:port,host:port` |
-| `START_NETWORK` | `false` | `true` starts a new network. Needed at one node if there is no bootstrap server |
+| `START_NETWORK` | `false` | `true` starts a new network, unless one of `STATIC_PEERS` or a node found with mDNS is in one. Needed at one node if there is no bootstrap server |
 | `NODE_NAME` | `node` | first part of the id |
 | `LISTEN_HOST` | `127.0.0.1` | `0.0.0.0` for other machines |
 | `ADVERTISE_HOST` | found out | address under which others reach this node |
@@ -130,7 +143,8 @@ start if a required setting is missing or a value makes no sense.
 | `LATENCY_MIN_MS`, `LATENCY_MAX_MS`, `LATENCY_JITTER_MS` | `20`, `80`, `20` | how much |
 
 The demo cluster reads `CLUSTER_KEY` (required) and `GATEWAY_PORT` (`7700`) from `.env`. The gateway itself takes
-`GATEWAY_SEEDS` (required, control addresses of some nodes), `GATEWAY_HOST` (`127.0.0.1`) and `GATEWAY_PORT` (`7700`).
+`GATEWAY_SEEDS` (required, control addresses of some nodes), `GATEWAY_HOST` (`127.0.0.1`) and `GATEWAY_PORT` (`7700`). It
+answers only to IP addresses and to names without a dot, because a web page could use any other name to reach it.
 
 ## How it works
 
@@ -165,14 +179,15 @@ You need Java 21, and on Linux the package `libegl1`. Nothing opens a window or 
 
 | Command | |
 |---|---|
-| `./gradlew build` | formatting, compilation without warnings, and all tests, in about four minutes |
+| `./gradlew build` | formatting, compilation without warnings, and all tests, in about five minutes |
 | `./gradlew :server:chaos` | the random test with 200 seeds. `-Pruns=1000 -Pfirst=5000` for others |
 | `./gradlew :server:chaos -Pseed=7` | exactly one run again, to look into a failure |
 | `./gradlew :server:measureHops` | the table above |
 
 The most important one is the random test. It runs complete clusters in simulated time, in which nodes buy from each other
 while others are killed, frozen, stopped and started, and while the network splits and loses, repeats and reorders
-messages. Then it compares every answer that any buyer received with a simple model of a market. Other tests kill the
+messages, or cuts off the bootstrap server. Sometimes the whole network ends and starts again. Then it compares every answer
+that any buyer received with a simple model of a market. Other tests kill the
 buyer, the seller or a replica before each single message of a purchase, use real sockets, and operate the whole desktop
 app. GitHub Actions runs them all, and the demo.
 
@@ -199,8 +214,12 @@ Written in Kotlin for Java 21, with coroutines, Ktor and Compose.
 - **The control connection has no password.** It accepts only this machine, and should stay that way.
 - **Waiting instead of guessing.** Without a majority of its copies, an item cannot be bought, and an unclear purchase stays
   unclear until there is one again.
-- **Two networks stay two.** If the bootstrap server forgets its contacts, the next newcomer starts a second network,
-  and the two never merge. Start it with a file (`peermarket bootstrap 7000 contacts`), as the demo does.
+- **More than two deaths at once** can leave an item without a majority of its copies. It then stays unavailable, and only a
+  restart of all nodes helps.
+- **Two networks stay two.** They never merge, so the bootstrap server lets nobody start a second one while the first may only
+  be cut off. That has two limits. If no known member can be reached, a newcomer has to wait up to ten minutes. If a split
+  lasts longer than that, a newcomer on the side of the server starts a second network. And a bootstrap server that is
+  restarted without its file (`peermarket bootstrap 7000 contacts`, as in the demo) knows nobody for up to a minute.
 - **Size.** A shard holds at most 2,000 listings, so the market about 100,000. A search shows at most 500 per node.
 - After a split, a listing that was taken over stays with its new owner, even if the old one returns.
 - There is no money in it: buying lowers a number.

@@ -27,7 +27,8 @@ x-node: &node
     bootstrap:
       condition: service_healthy
   healthcheck:
-    test: [CMD, nc, -z, 127.0.0.1, "7901"]
+    # Healthy means that the node has joined the network, not only that it runs.
+    test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:7901/health"]
     interval: 3s
     timeout: 2s
     retries: 20

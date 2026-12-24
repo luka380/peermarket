@@ -33,7 +33,21 @@ mechanism. Nodes that were given up are tried again now and then for an hour, be
 Links with a round trip above a limit are avoided if another neighbour is also closer to the destination. A link on which
 nothing arrives although the neighbour is alive has been given up by the other side, and is closed.
 
-The bootstrap server names one random member to a newcomer and is not needed for anything else.
+### The way in `discovery/`
+
+The bootstrap server names one random member to a newcomer and is not needed for anything else. Every node registers there
+once. After that, only the node that is responsible for the start of the ring names one random living member per
+minute. This is one line per minute for the whole network, no matter how large it is, and it is enough for a server that was
+cut off or has lost its memory to find the network again.
+
+The difficult question is when a newcomer may start a new network. Two networks could not be merged, so it should not
+happen while another one exists. A newcomer that cannot reach a member reports it, and the server looks for itself:
+
+- *Certainly no member*: the port is closed, or a process answers that is in no network. This is what is found when all
+  nodes have ended and start again at the same addresses. The contact is removed. When none is left, the newcomer that asks
+  starts the network, and the others wait for it.
+- *No answer*: the node may be dead, or cut off. It stays, and newcomers have to wait. Only after ten minutes without any
+  sign of life from the network it is assumed to have ended.
 
 ## Where listings are `shard/`
 
@@ -86,7 +100,9 @@ the same for everybody and nobody waits forever.
 
 Who the competitors are, a buyer learns from the group of the listing: every buyer announces itself to a majority of it,
 and again every second. Two buyers always have a member in common, which names them to each other. A buyer that dies is
-no longer announced and is not waited for after the strong failure limit.
+no longer announced. After the strong failure limit, it is not waited for any more, and because the others ask only once a
+second, the next buyer has its turn one or two seconds later. When a shard moves meanwhile, its new members are told how
+long each buyer has been silent.
 
 A node that stood still for a long time may believe that it still has its turn when it no longer has. No mutex can prevent
 that. This is why the mutex here only gives the *order*, and the numbers above give the safety. The random test runs one
@@ -107,6 +123,13 @@ promises.
 
 After the strong limit, the first living member of the group becomes the owner of the dead node's listings, with an
 ordinary change, so there is never more than one. The other members then find a new node for the missing copy.
+
+A node that is told to `stop` first gives its shards to others, and then asks the first member of each group to become
+the owner of its listings, up to 50 at once. The answer names those for which this is certain, and the rest are asked for
+again. What cannot be handed over within a minute is left to the others, and the node says so.
+
+A request is repeated every second until there is an answer. The receiver works on it only once: a repetition that
+arrives meanwhile is ignored, and one that arrives later finds that everything is done.
 
 ## When the network splits
 
@@ -145,7 +168,9 @@ cluster time takes a fraction of a second, and every failure can be repeated exa
 same listing, or exactly while they send a change), stop, join and freeze, while the network splits and loses,
 repeats and delays messages. Afterwards it reads everything that every node has printed and looks for an order in which
 a market with a single number for the stock would have given the same answers (linearizability). It also demands that
-all copies are equal, all listings have a living owner and five copies, and no purchase is still open.
+all copies are equal, all listings have a living owner and five copies, no purchase is still open, every takeover was
+announced once, and a newcomer finds the network. Some runs begin with a seller of many listings that leaves again. In some, all
+nodes end and start again at the same addresses. The bootstrap server may be on any side of a split.
 
 To check the test itself, the program was damaged on purpose. The random test noticed each of these: counting a
 change as done after one answer instead of a majority, buying again after a lost answer, reporting an unknown result as a

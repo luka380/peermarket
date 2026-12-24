@@ -24,7 +24,7 @@ class ClusterConnectionTest {
                     ClusterConnection(this) { actions.trySend(it) }.use { connection ->
                         connection.perform(SideEffect.Watch(entrance))
                         val reason = "No node answers at 127.0.0.1:${frozen.localPort}"
-                        assertEquals(Action.ConnectFailed(entrance, reason), withTimeout(8_000) { actions.receive() })
+                        assertEquals(Action.ConnectFailed(entrance, reason), withTimeout(12_000) { actions.receive() })
                     }
                 }
             }

@@ -5,13 +5,15 @@ import io.github.luka380.peermarket.node.NodeRuntime
 import io.github.luka380.peermarket.node.cli.CommandRunner
 import io.github.luka380.peermarket.shared.Limits
 import io.github.luka380.peermarket.shared.control.hangUp
+import io.github.luka380.peermarket.shared.protocol.Alive
+import io.github.luka380.peermarket.shared.protocol.AreYouThere
 import io.github.luka380.peermarket.shared.protocol.ControlEvent
-import io.github.luka380.peermarket.shared.protocol.ControlRequest
 import io.github.luka380.peermarket.shared.protocol.ControlWire
 import io.github.luka380.peermarket.shared.protocol.Crash
 import io.github.luka380.peermarket.shared.protocol.Done
 import io.github.luka380.peermarket.shared.protocol.LogLine
 import io.github.luka380.peermarket.shared.protocol.MalformedMessage
+import io.github.luka380.peermarket.shared.protocol.NodeCommand
 import io.github.luka380.peermarket.shared.protocol.NodeStatus
 import io.github.luka380.peermarket.shared.protocol.RunCommand
 import io.github.luka380.peermarket.shared.protocol.SetDelay
@@ -118,10 +120,14 @@ class ControlServer(
                         hangUp(CloseReason(CloseReason.Codes.NOT_CONSISTENT, "not a request"))
                         break
                     }
-                // The node may take long to answer. Meanwhile it can receive more requests, which wait in its queue.
-                runtime.launch {
-                    val error = carryOut(request) { tell(Started(request.id)) }
-                    tell(Done(request.id, error))
+                when (request) {
+                    AreYouThere -> tell(Alive)
+
+                    // The node may take long to answer. Meanwhile it can receive more requests, which wait in its queue.
+                    is NodeCommand -> runtime.launch {
+                        val error = carryOut(request) { tell(Started(request.id)) }
+                        tell(Done(request.id, error))
+                    }
                 }
             }
         } finally {
@@ -129,7 +135,7 @@ class ControlServer(
         }
     }
 
-    private suspend fun carryOut(request: ControlRequest, onStart: () -> Unit): String? =
+    private suspend fun carryOut(request: NodeCommand, onStart: () -> Unit): String? =
         when (request) {
             is RunCommand -> runner.run(request.line, onStart = onStart)
 

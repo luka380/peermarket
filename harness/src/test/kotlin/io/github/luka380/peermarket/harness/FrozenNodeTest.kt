@@ -4,6 +4,7 @@ import io.github.luka380.peermarket.shared.NodeId
 import io.github.luka380.peermarket.shared.Peer
 import io.github.luka380.peermarket.shared.control.ControlAddress
 import io.github.luka380.peermarket.shared.control.ControlClient
+import io.github.luka380.peermarket.shared.control.NoSignOfLife
 import io.github.luka380.peermarket.shared.protocol.ControlWire
 import io.github.luka380.peermarket.shared.protocol.NodeStatus
 import io.ktor.server.application.install
@@ -20,8 +21,8 @@ import kotlinx.coroutines.withTimeout
 import java.net.InetAddress
 import java.net.ServerSocket
 import kotlin.test.Test
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
-import kotlin.test.assertNull
 
 class FrozenNodeTest {
     private fun freePort() = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
@@ -44,22 +45,16 @@ class FrozenNodeTest {
             }.start(wait = false)
         val entrance = freePort()
         try {
-            Gateway(
-                listOf(ControlAddress("127.0.0.1", port)),
-                "127.0.0.1",
-                entrance,
-                ControlClient(500),
-            ).use { gateway ->
+            Gateway(listOf(ControlAddress("127.0.0.1", port)), "127.0.0.1", entrance).use { gateway ->
                 gateway.start()
                 val way = ControlAddress("127.0.0.1", entrance, "/nodes/node/control")
-                // This client has all the patience in the world with the gateway, which must notice it itself.
-                ControlClient(60_000).use { client ->
+                ControlClient(4_000).use { client ->
                     runBlocking {
-                        withTimeout(15_000) {
+                        withTimeout(60_000) {
                             while (client.status(way) == null) delay(100)
                             client.open(way) {
                                 assertIs<NodeStatus>(next())
-                                assertNull(next())
+                                assertFailsWith<NoSignOfLife> { next() }
                             }
                         }
                     }

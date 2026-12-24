@@ -1,7 +1,7 @@
 package io.github.luka380.peermarket.ui.store
 
-import io.github.luka380.peermarket.shared.protocol.ControlRequest
 import io.github.luka380.peermarket.shared.protocol.Crash
+import io.github.luka380.peermarket.shared.protocol.NodeCommand
 import io.github.luka380.peermarket.shared.protocol.RunCommand
 import io.github.luka380.peermarket.shared.protocol.SetDelay
 import io.github.luka380.peermarket.ui.cluster.Entrance
@@ -90,7 +90,7 @@ object Reducer {
             is Action.NodeLost -> nodeLost(state, action)
         }
 
-    private fun send(state: State, name: String, request: ControlRequest): Step =
+    private fun send(state: State, name: String, request: NodeCommand): Step =
         if (state.attached == null) {
             Step(state, listOf(notice("Choose a node first")))
         } else {

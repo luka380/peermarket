@@ -2,6 +2,7 @@ package io.github.luka380.peermarket.node.control
 
 import io.github.luka380.peermarket.shared.control.ControlAddress
 import io.github.luka380.peermarket.shared.control.ControlClient
+import io.github.luka380.peermarket.shared.control.NoSignOfLife
 import io.github.luka380.peermarket.shared.protocol.Done
 import io.github.luka380.peermarket.shared.protocol.LogLine
 import io.github.luka380.peermarket.shared.protocol.RunCommand
@@ -32,14 +33,14 @@ object ControlCommand {
                     }
                 }
             }
-        } catch (_: IOException) {
-            print(
-                if (connected) {
-                    "[ERROR] the node at $address does not answer any more, so the result is unknown"
-                } else {
-                    "[ERROR] no node answers at $address"
-                },
-            )
+        } catch (e: IOException) {
+            val reason =
+                when {
+                    !connected -> "no node answers at $address"
+                    e is NoSignOfLife -> "the node at $address does not answer any more, so the result is unknown"
+                    else -> "the node at $address has ended the connection before the command was finished"
+                }
+            print("[ERROR] $reason")
             return 1
         }
         val done = result

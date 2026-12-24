@@ -8,24 +8,33 @@ import kotlinx.serialization.json.Json
 
 /** What the desktop app and the `ctl` command ask of a node over its control connection. */
 @Serializable
-sealed interface ControlRequest {
+sealed interface ControlRequest
+
+/** Something the node has to do. It tells when it is [Done] with it. */
+@Serializable
+sealed interface NodeCommand : ControlRequest {
     val id: Long
 }
 
 /** Runs a command exactly as if it had been typed at the node. */
 @Serializable
 @SerialName("RUN")
-data class RunCommand(override val id: Long, val line: String) : ControlRequest
+data class RunCommand(override val id: Long, val line: String) : NodeCommand
 
 /** Sets the simulated delay of messages to one neighbour. */
 @Serializable
 @SerialName("SET_DELAY")
-data class SetDelay(override val id: Long, val neighbour: NodeId, val milliseconds: Int) : ControlRequest
+data class SetDelay(override val id: Long, val neighbour: NodeId, val milliseconds: Int) : NodeCommand
 
 /** Ends the process at once, without telling anybody, to show what a crash does. */
 @Serializable
 @SerialName("CRASH")
-data class Crash(override val id: Long) : ControlRequest
+data class Crash(override val id: Long) : NodeCommand
+
+/** Asks for a sign of life. The node answers with [Alive] at once, no matter how long its commands take. */
+@Serializable
+@SerialName("ARE_YOU_THERE")
+data object AreYouThere : ControlRequest
 
 /** What a node tells whoever is attached to it. */
 @Serializable
@@ -75,6 +84,11 @@ data class Started(val id: Long) : ControlEvent
 @Serializable
 @SerialName("DONE")
 data class Done(val id: Long, val error: String? = null) : ControlEvent
+
+/** The answer to [AreYouThere]. */
+@Serializable
+@SerialName("ALIVE")
+data object Alive : ControlEvent
 
 object ControlWire {
     private val json = Json

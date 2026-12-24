@@ -2,6 +2,8 @@ package io.github.luka380.peermarket.node.control
 
 import io.github.luka380.peermarket.shared.control.ControlAddress
 import io.github.luka380.peermarket.shared.control.ControlClient
+import io.github.luka380.peermarket.shared.protocol.Alive
+import io.github.luka380.peermarket.shared.protocol.AreYouThere
 import io.github.luka380.peermarket.shared.protocol.ControlWire
 import io.github.luka380.peermarket.shared.protocol.Done
 import io.github.luka380.peermarket.shared.protocol.LogLine
@@ -14,8 +16,10 @@ import io.ktor.server.websocket.WebSockets
 import io.ktor.server.websocket.webSocket
 import io.ktor.server.websocket.webSocketRaw
 import io.ktor.websocket.Frame
+import io.ktor.websocket.readText
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.net.InetAddress
@@ -75,9 +79,15 @@ class ControlCommandTest {
     fun `a command may take as long as it needs`() =
         withNode({
             webSocket("/control") {
-                delay(PATIENCE_MS * 6)
-                outgoing.send(Frame.Text(ControlWire.encode(Done(1))))
-                awaitCancellation()
+                launch {
+                    delay(PATIENCE_MS * 2)
+                    outgoing.send(Frame.Text(ControlWire.encode(Done(1))))
+                }
+                for (frame in incoming) {
+                    if (ControlWire.decodeRequest((frame as Frame.Text).readText()) == AreYouThere) {
+                        outgoing.send(Frame.Text(ControlWire.encode(Alive)))
+                    }
+                }
             }
         }) { port ->
             assertEquals(0, run(port, "stop"))
@@ -97,7 +107,7 @@ class ControlCommandTest {
             // Like a pager that shows the first page and waits for a key.
             val code =
                 run(port, "status") {
-                    if (lines.isEmpty()) Thread.sleep(PATIENCE_MS * 6)
+                    if (lines.isEmpty()) Thread.sleep(PATIENCE_MS * 2)
                     lines += it
                 }
             assertEquals(0 to sent, code to lines)
@@ -116,7 +126,8 @@ class ControlCommandTest {
         }
 
     private companion object {
-        const val PATIENCE_MS = 500L
-        const val LIMIT_MS = 15_000L
+        /** Long enough for a node that is alive to answer in time, even if the machine has a lot to do. */
+        const val PATIENCE_MS = 4_000L
+        const val LIMIT_MS = 60_000L
     }
 }

@@ -1,7 +1,7 @@
 package io.github.luka380.peermarket.ui.store
 
 import io.github.luka380.peermarket.shared.NodeId
-import io.github.luka380.peermarket.shared.protocol.ControlRequest
+import io.github.luka380.peermarket.shared.protocol.NodeCommand
 import io.github.luka380.peermarket.shared.protocol.NodeStatus
 import io.github.luka380.peermarket.ui.cluster.Entrance
 
@@ -50,7 +50,7 @@ sealed interface SideEffect {
 
     data class OpenControl(val node: NodeId) : SideEffect
 
-    data class Send(val request: ControlRequest) : SideEffect
+    data class Send(val request: NodeCommand) : SideEffect
 
     /** Shows a message for a moment. */
     data class Notify(val text: String) : SideEffect

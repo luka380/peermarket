@@ -320,6 +320,10 @@ class RealClusterTest {
                     assertEquals("not for web pages", closeReason.await()?.message)
                 }
                 client.talk(node.control.port, "/control") {
+                    outgoing.send(Frame.Text("""{"type":"ARE_YOU_THERE"}"""))
+                    while ((incoming.receive() as Frame.Text).readText() != """{"type":"ALIVE"}""") continue
+                }
+                client.talk(node.control.port, "/control") {
                     outgoing.send(Frame.Text("nonsense"))
                     assertEquals("not a request", closeReason.await()?.message)
                 }

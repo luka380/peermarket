@@ -3,6 +3,7 @@ package io.github.luka380.peermarket.ui.cluster
 import io.github.luka380.peermarket.shared.NodeId
 import io.github.luka380.peermarket.shared.control.ControlAddress
 import io.github.luka380.peermarket.shared.control.ControlClient
+import io.github.luka380.peermarket.shared.protocol.Alive
 import io.github.luka380.peermarket.shared.protocol.Done
 import io.github.luka380.peermarket.shared.protocol.GatewayPeers
 import io.github.luka380.peermarket.shared.protocol.LogLine
@@ -127,6 +128,7 @@ class ClusterConnection(private val scope: CoroutineScope, private val submit: (
                             is NodeStatus -> submit(Action.StatusReceived(event))
                             is Started -> submit(Action.CommandStarted(event.id))
                             is Done -> submit(Action.CommandDone(event.id, event.error))
+                            Alive -> Unit
                         }
                     }
                     sending.cancel()

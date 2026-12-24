@@ -8,6 +8,8 @@ COPY . .
 RUN ./gradlew :server:installDist :harness:installDist --no-daemon
 
 FROM eclipse-temurin:21-jre-alpine AS runtime
+# Fixes that are newer than the base image.
+RUN apk upgrade --no-cache
 RUN adduser -D -H peermarket && install -d -o peermarket /data
 ENV JAVA_OPTS="-XX:MaxRAMPercentage=60 -XX:+ExitOnOutOfMemoryError"
 WORKDIR /app

@@ -1,0 +1,100 @@
+package io.github.luka380.peermarket.shared.control
+
+import io.github.luka380.peermarket.shared.Limits
+import io.github.luka380.peermarket.shared.NodeId
+import io.github.luka380.peermarket.shared.protocol.ControlEvent
+import io.github.luka380.peermarket.shared.protocol.ControlRequest
+import io.github.luka380.peermarket.shared.protocol.ControlWire
+import io.github.luka380.peermarket.shared.protocol.NodeStatus
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.cio.CIO
+import io.ktor.client.plugins.websocket.WebSockets
+import io.ktor.client.plugins.websocket.webSocket
+import io.ktor.websocket.Frame
+import io.ktor.websocket.WebSocketSession
+import io.ktor.websocket.readText
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.Closeable
+import java.io.IOException
+
+/** Where the control connection of a node can be opened: at the node itself, or at a gateway in front of it. */
+data class ControlAddress(val host: String, val port: Int, val path: String = "/control") {
+    override fun toString(): String = "$host:$port"
+}
+
+/** An open control connection. */
+class ControlSession internal constructor(private val socket: WebSocketSession) {
+    suspend fun send(request: ControlRequest) = socket.outgoing.send(Frame.Text(ControlWire.encode(request)))
+
+    /** The next event, or null when the node has ended the connection. */
+    suspend fun next(): ControlEvent? {
+        while (true) {
+            val frame = socket.incoming.receiveCatching().getOrNull() ?: return null
+            if (frame is Frame.Text) return ControlWire.decodeEvent(frame.readText())
+        }
+    }
+}
+
+/** Talks to the control connections of running nodes. */
+class ControlClient : Closeable {
+    val http = HttpClient(CIO) { install(WebSockets) { maxFrameSize = Limits.MAX_PEER_FRAME_BYTES } }
+
+    /**
+     * Opens a connection for [block]. With [history], the node first repeats its latest lines.
+     *
+     * @throws IOException if nobody answers, or something other than a node does.
+     */
+    suspend fun open(address: ControlAddress, history: Boolean = false, block: suspend ControlSession.() -> Unit) {
+        try {
+            http.webSocket(host = address.host, port = address.port, path = "${address.path}?history=$history") {
+                ControlSession(this).block()
+            }
+        } catch (e: IOException) {
+            throw e
+        } catch (e: Exception) {
+            // Ktor also reports the end of a connection as a cancellation, which is not one of the caller.
+            currentCoroutineContext().ensureActive()
+            throw IOException("there is no PeerMarket node at $address", e)
+        }
+    }
+
+    /** Asks a node for its status. Returns null if it does not answer in time. */
+    suspend fun status(address: ControlAddress): NodeStatus? =
+        withTimeoutOrNull(STATUS_LIMIT_MS) {
+            var status: NodeStatus? = null
+            try {
+                open(address) {
+                    while (status == null) status = (next() ?: break) as? NodeStatus
+                }
+            } catch (_: IOException) {
+                // Not there, or not a node. The caller sees both as no answer.
+            }
+            status
+        }
+
+    /** Finds all nodes by asking the ones at [seeds] for their neighbours, those for theirs, and so on. */
+    suspend fun explore(seeds: Collection<ControlAddress>): Map<NodeId, NodeStatus> {
+        val found = HashMap<NodeId, NodeStatus>()
+        val visited = HashSet<ControlAddress>()
+        var next = seeds.toSet()
+        while (next.isNotEmpty()) {
+            visited += next
+            val statuses = coroutineScope { next.map { async { status(it) } }.awaitAll().filterNotNull() }
+            statuses.associateByTo(found) { it.self.id }
+            val neighbours = statuses.flatMap { it.neighbours }.map { it.peer }.filter { it.controlPort > 0 }
+            next = neighbours.map { ControlAddress(it.controlHost, it.controlPort) }.toSet() - visited
+        }
+        return found
+    }
+
+    override fun close() = http.close()
+
+    private companion object {
+        const val STATUS_LIMIT_MS = 2_500L
+    }
+}

@@ -25,8 +25,19 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - name: Library with which the desktop app draws, also without a display
+        run: sudo apt-get update -q && sudo apt-get install -yq libegl1 libgl1 xvfb x11-utils
       - name: Formatting, compilation and tests
         run: ./gradlew build
+      - name: The desktop app opens its window
+        run: |
+          xvfb-run --auto-servernum sh -c '
+            ./gradlew :desktopApp:run &
+            for second in $(seq 90); do
+              sleep 1
+              xwininfo -name PeerMarket && exit 0
+            done
+            exit 1'
       - name: Random test with other seeds than usual
         run: ./gradlew :server:chaos -Pruns=60 -Pfirst=$((GITHUB_RUN_NUMBER * 100))
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

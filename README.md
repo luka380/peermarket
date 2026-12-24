@@ -67,7 +67,7 @@ docker compose logs -f node-5
 
 With Java 21 installed, `./gradlew :desktopApp:run` opens the app. Choose *Docker gateway* and *Connect* for the demo
 cluster, or *Single node* and the control address of any node. It finds the others by itself. Click a node in the ring to
-attach to it. All commands are then carried out by that node.
+attach to it. All commands are then carried out by that node. Linux needs the package `libegl1`.
 
 ### Without Docker
 
@@ -161,7 +161,7 @@ Twice as many nodes cost about half a hop and two neighbours more. No node becom
 
 ## Tests
 
-You need Java 21. Nothing opens a window or needs a display.
+You need Java 21, and on Linux the package `libegl1`. Nothing opens a window or needs a display.
 
 | Command | |
 |---|---|

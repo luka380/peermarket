@@ -41,6 +41,10 @@ class Handshake(private val self: Peer, private val clusterKey: String?, private
             when {
                 !welcome.peer.isSensible() -> Result.Failed("invalid address")
                 welcome.peer.id == self.id -> Result.Failed("this is the node itself")
+                session == null && !probe && welcome.proof.isNotEmpty() -> {
+                    Result.Failed("the cluster key is missing here (CLUSTER_KEY)")
+                }
+
                 !matches(session?.proof("welcome"), welcome.proof) -> Result.Failed("wrong cluster key")
                 !fits(welcome.network) -> Result.Failed("belongs to another network")
 

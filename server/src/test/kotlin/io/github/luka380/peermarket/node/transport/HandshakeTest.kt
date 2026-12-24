@@ -68,7 +68,10 @@ class HandshakeTest {
             assertFailed("wrong cluster key", call)
             assertFailed("no answer", answer)
         }
-        greet(null, right) { _, answer -> assertFailed("wrong cluster key", answer) }
+        greet(null, right) { call, answer ->
+            assertFailed("the cluster key is missing here (CLUSTER_KEY)", call)
+            assertFailed("no answer", answer)
+        }
         greet(right, null) { call, _ -> assertFailed("wrong cluster key", call) }
     }
 

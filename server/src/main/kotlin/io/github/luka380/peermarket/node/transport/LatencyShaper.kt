@@ -1,32 +1,41 @@
 package io.github.luka380.peermarket.node.transport
 
-import kotlinx.coroutines.delay
-import java.util.concurrent.ConcurrentHashMap
+import io.github.luka380.peermarket.node.config.Settings
+import io.github.luka380.peermarket.shared.NodeId
 import kotlin.random.Random
 
-class LatencyShaper(
-    private val seed: Long = System.nanoTime(),
-    private val baseRange: () -> IntRange = { 20..80 },
-    private val jitter: () -> Int = { 20 },
-    private val enabled: () -> Boolean = { true },
-) {
-    private val baseByPeer = ConcurrentHashMap<String, Int>()
-    private val rng = Random(seed)
+/**
+ * Delays messages as a real network would, for clusters that run on one machine. Every link gets a base delay, and
+ * every message a random addition, so messages also overtake each other.
+ */
+class LatencyShaper(private val settings: Settings, private val random: Random) {
+    /** Position of a link between the shortest and the longest base delay. Follows later changes of those settings. */
+    private val position = HashMap<NodeId, Double>()
+    private val chosen = HashMap<NodeId, Int>()
 
-    fun baseLatencyMs(peerKey: String): Int =
-        baseByPeer.computeIfAbsent(peerKey) { _ ->
-            val range = baseRange()
-            val r = Random(seed xor peerKey.hashCode().toLong())
-            r.nextInt(range.first, range.last + 1)
-        }
+    /** Base delay of the link to [neighbour]. */
+    fun baseDelay(neighbour: NodeId): Int {
+        if (!settings.simulateLatency) return 0
+        chosen[neighbour]?.let { return it }
+        val share = position.getOrPut(neighbour) { random.nextDouble() }
+        return settings.latencyMinMs + ((settings.latencyMaxMs - settings.latencyMinMs) * share).toInt()
+    }
 
-    fun override(peerKey: String, ms: Int) { baseByPeer[peerKey] = ms }
+    fun nextDelay(neighbour: NodeId): Long =
+        if (settings.simulateLatency) baseDelay(neighbour) + random.nextLong(settings.latencyJitterMs + 1L) else 0
 
-    suspend fun delayFor(peerKey: String) {
-        if (!enabled()) return
-        val j = jitter()
-        val ms = baseLatencyMs(peerKey).toLong() +
-            (if (j > 0) rng.nextInt(0, j + 1).toLong() else 0L)
-        if (ms > 0) delay(ms)
+    fun choose(neighbour: NodeId, milliseconds: Int) {
+        require(settings.simulateLatency) { "simulated latency is switched off" }
+        require(milliseconds in 0..MAX_DELAY_MS) { "the delay must be between 0 and $MAX_DELAY_MS ms" }
+        chosen[neighbour] = milliseconds
+    }
+
+    fun forget(neighbour: NodeId) {
+        position -= neighbour
+        chosen -= neighbour
+    }
+
+    companion object {
+        const val MAX_DELAY_MS = 10_000
     }
 }
